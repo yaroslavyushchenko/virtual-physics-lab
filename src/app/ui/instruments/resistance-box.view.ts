@@ -87,7 +87,7 @@ const SCALE_MAX = 10;
       {{ reading() }}
     </svg:text>
 
-    <svg:g labPlate [x]="150" [y]="-6" [width]="60" [text]="device().label" />
+    <svg:g labPlate [x]="150" [y]="-6" [width]="60" [text]="device().label" [device]="device()" />
     <svg:g labTerminal [x]="26" [y]="20" />
     <svg:g labTerminal [x]="W - 26" [y]="20" />
   `,

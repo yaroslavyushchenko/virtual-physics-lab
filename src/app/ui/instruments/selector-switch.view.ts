@@ -59,7 +59,7 @@ const polar = (angle: number, r: number) => {
       <svg:line [attr.x1]="CX" [attr.y1]="CY - 14" [attr.x2]="CX" [attr.y2]="CY - 4" stroke="#fafaf9" stroke-width="2" stroke-linecap="round" />
     </svg:g>
 
-    <svg:g labPlate [x]="6" [y]="6" [width]="36" [text]="device().label" />
+    <svg:g labPlate [x]="6" [y]="-30" align="start" [text]="device().label" [device]="device()" />
     <svg:g labTerminal [x]="30" [y]="134" sign="1" [labelDy]="-16" />
     <svg:g labTerminal [x]="80" [y]="134" />
     <svg:g labTerminal [x]="130" [y]="134" sign="2" [labelDy]="-16" />

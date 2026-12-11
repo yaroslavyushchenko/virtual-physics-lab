@@ -8,6 +8,7 @@ import type { AnyDevice, ControlSpec, DeviceCtx, ObserveContext, StampContext } 
 import { solveCircuit, type CircuitDescription } from '../domains/electric/mna';
 import { buildNetlist, parseAddress, type Netlist } from '../domains/electric/netlist';
 import type { AnyLab, ParamReader } from './types';
+import { propagateError, seriesStats, type SeriesStats } from './stats';
 import { generateVariant, paramReader, type Overrides, type Variant } from './variant';
 
 type Num = Record<string, number>;
@@ -37,8 +38,18 @@ export interface AnswerResult {
   readonly key: string;
   readonly label: string;
   readonly unit: Unit;
+  /** Formula applied to the series means; null until every series has a value. */
   readonly value: number | null;
+  /** Absolute error at P = 0.95, propagated from the series errors. */
+  readonly error: number | null;
   readonly expected: number | null;
+}
+
+/** One journal series: its values (null = empty cell) and statistics, all in SI. */
+export interface JournalSeries {
+  readonly key: string;
+  readonly values: readonly (number | null)[];
+  readonly stats: SeriesStats | null;
 }
 
 export interface RuntimeOptions {
@@ -56,6 +67,8 @@ interface Instance {
   readonly c: Num;
   readonly memory: Num;
   readonly inputs: Num;
+  /** Controls as they really act (after `perturb`), used while errors are enabled. */
+  actual: Num;
   state: Num;
   readings: Num;
   shown: Num;
@@ -65,7 +78,8 @@ export class LabRuntime {
   readonly variant: Variant;
   readonly netlist: Netlist;
   readonly log: LabEvent[] = [];
-  readonly journal: Num = {};
+  /** Journal rows: journal[key][trial], SI, null for an empty cell. */
+  readonly journal: Record<string, (number | null)[]> = {};
 
   private readonly instances = new Map<string, Instance>();
   private readonly rng: Rng;
@@ -89,6 +103,9 @@ export class LabRuntime {
       this.instances.set(id, this.createInstance(id, def, entry.label, entry.hidden, entry.controls));
     }
 
+    const rows = lab.trials?.default ?? 1;
+    for (const key of Object.keys(lab.journal)) this.journal[key] = Array.from({ length: rows }, () => null);
+
     this.netlist = buildNetlist(defs, lab.wires);
     this.validateLinks();
     this.last = this.compute();
@@ -104,6 +121,7 @@ export class LabRuntime {
 
   setNoise(enabled: boolean): void {
     this.noise = enabled;
+    for (const inst of this.instances.values()) this.settle(inst);
   }
 
   /** Nominal (passport) variant parameters, unaffected by drift. */
@@ -130,21 +148,27 @@ export class LabRuntime {
     const spec = this.controlSpec(deviceId, key);
     if (spec.kind === 'continuous') {
       inst.c[key] = clamp(value, toSI(spec.min, spec.unit), toSI(spec.max, spec.unit));
-      return;
+    } else {
+      if (!spec.options.some((o) => o.value === value)) {
+        throw new Error(`Invalid position ${value} for ${deviceId}.${key}`);
+      }
+      inst.c[key] = value;
     }
-    if (!spec.options.some((o) => o.value === value)) {
-      throw new Error(`Invalid position ${value} for ${deviceId}.${key}`);
-    }
-    inst.c[key] = value;
+    this.settle(inst);
   }
 
   nudge(deviceId: string, key: string, direction: 1 | -1, size: 'coarse' | 'fine'): void {
     const spec = this.controlSpec(deviceId, key);
     if (spec.kind !== 'continuous' || !spec.steps) throw new Error(`${deviceId}.${key} has no steps`);
     const step = toSI(spec.steps[size], spec.unit);
-    const grid = toSI(spec.steps.fine, spec.unit);
     const current = this.instance(deviceId).c[key]!;
+    const scatter = spec.steps.scatter ?? 0;
+    if (this.noise && scatter > 0) {
+      this.setControl(deviceId, key, current + direction * step * this.rng.uniform(1 - scatter, 1 + scatter));
+      return;
+    }
     // Snap to the fine grid so rounding errors do not accumulate and fine offsets survive coarse steps.
+    const grid = toSI(spec.steps.fine, spec.unit);
     this.setControl(deviceId, key, Math.round((current + direction * step) / grid) * grid);
   }
 
@@ -154,16 +178,16 @@ export class LabRuntime {
     return spec.kind === 'continuous' ? fromSI(v, spec.unit) : v;
   }
 
-  /** Instant solve without noise; time does not advance. */
+  /** Instant solve; time does not advance. */
   compute(): Snapshot {
-    this.solve(false);
+    this.solve();
     for (const inst of this.instances.values()) inst.shown = inst.readings;
     return (this.last = this.snapshot([]));
   }
 
-  /** Solve, integrate device dynamics, apply rules. Readings are noise-free. */
+  /** Solve, integrate device dynamics, apply rules. Readings carry no readout noise. */
   step(dt: number): Snapshot {
-    this.solve(false);
+    this.solve();
     for (const inst of this.instances.values()) inst.shown = inst.readings;
     for (const inst of this.instances.values()) this.advance(inst, dt);
     this.t += dt;
@@ -176,9 +200,9 @@ export class LabRuntime {
     return (this.last = this.snapshot(events));
   }
 
-  /** Take readings with instrument errors (if enabled); time does not advance. */
+  /** Take readings with readout errors (if enabled); time does not advance. */
   measure(): Snapshot {
-    this.solve(this.noise);
+    this.solve();
     for (const inst of this.instances.values()) {
       inst.shown =
         this.noise && inst.def.measure ? { ...inst.def.measure(inst.readings, this.ctx(inst), this.rng) } : inst.readings;
@@ -205,28 +229,55 @@ export class LabRuntime {
     return { time: this.t, devices, events };
   }
 
-  capture(key: string): number {
-    const spec = this.lab.journal[key];
-    if (!spec) throw new Error(`Journal has no entry "${key}"`);
-    const value = this.read(spec.capture);
-    this.journal[key] = value;
-    return value;
+  get trials(): number {
+    return Object.values(this.journal)[0]?.length ?? 0;
   }
 
-  record(key: string, value: number): void {
-    if (!this.lab.journal[key]) throw new Error(`Journal has no entry "${key}"`);
-    this.journal[key] = value;
+  get maxTrials(): number {
+    return this.lab.trials?.max ?? 1;
+  }
+
+  /** Writes one reading (SI) into row `trial`; null clears the cell. */
+  record(key: string, trial: number, value: number | null): void {
+    const row = this.journal[key];
+    if (!row) throw new Error(`Journal has no entry "${key}"`);
+    if (trial < 0 || trial >= row.length) throw new Error(`Journal has no row ${trial}`);
+    row[trial] = value === null || !Number.isFinite(value) ? null : value;
+  }
+
+  /** Sets the number of rows, keeping the filled ones. */
+  setTrials(count: number): void {
+    const n = Math.round(clamp(count, 1, Math.max(1, this.maxTrials)));
+    for (const row of Object.values(this.journal)) {
+      row.length = Math.min(row.length, n);
+      while (row.length < n) row.push(null);
+    }
+  }
+
+  series(): JournalSeries[] {
+    return Object.entries(this.lab.journal).map(([key, spec]) => {
+      const values = this.journal[key]!;
+      const filled = values.filter((v): v is number => v !== null);
+      return { key, values: [...values], stats: seriesStats(filled, toSI(spec.instrumentError ?? 0, spec.unit)) };
+    });
   }
 
   results(): AnswerResult[] {
-    const complete = Object.keys(this.lab.journal).every((k) => this.journal[k] !== undefined);
-    return Object.entries(this.lab.answer).map(([key, spec]) => ({
-      key,
-      label: spec.label,
-      unit: spec.unit,
-      value: complete ? spec.formula(this.journal, this.params) : null,
-      expected: spec.expected ? spec.expected(this.params) : null,
-    }));
+    const series = this.series();
+    const complete = series.every((s) => s.stats !== null);
+    const means: Num = Object.fromEntries(series.map((s) => [s.key, s.stats?.mean ?? NaN]));
+    const errors: Num = Object.fromEntries(series.map((s) => [s.key, s.stats?.total ?? 0]));
+    return Object.entries(this.lab.answer).map(([key, spec]) => {
+      const f = (x: Readonly<Num>) => spec.formula(x, this.params);
+      return {
+        key,
+        label: spec.label,
+        unit: spec.unit,
+        value: complete ? f(means) : null,
+        error: complete ? propagateError(f, means, errors) : null,
+        expected: spec.expected ? spec.expected(this.params) : null,
+      };
+    });
   }
 
   hints(): readonly string[] {
@@ -269,10 +320,12 @@ export class LabRuntime {
       c,
       memory: {},
       inputs,
+      actual: { ...c },
       state: {},
       readings: {},
       shown: {},
     };
+    this.settle(inst);
     inst.state = { ...(def.dynamics?.initial(this.ctx(inst)) ?? {}) };
     return inst;
   }
@@ -284,21 +337,26 @@ export class LabRuntime {
   }
 
   private ctx(inst: Instance, controls: Num = inst.c): DeviceCtx<string, string> {
-    return { p: inst.p, c: controls, inputs: inst.inputs };
+    return { p: inst.p, c: controls, inputs: inst.inputs, memory: inst.memory, noise: this.noise };
   }
 
-  private effectiveControls(inst: Instance, withNoise: boolean): Num {
-    const controls: Num = { ...inst.c };
-    if (withNoise && inst.def.perturb) {
+  /** Draws the actual control values after a control change. */
+  private settle(inst: Instance): void {
+    const actual: Num = { ...inst.c };
+    if (this.noise && inst.def.perturb) {
       for (const [k, v] of Object.entries(inst.def.perturb(this.ctx(inst), this.rng))) {
-        if (v !== undefined) controls[k] = v;
+        if (v !== undefined) actual[k] = v;
       }
     }
-    return controls;
+    inst.actual = actual;
   }
 
-  private solve(withNoise: boolean): void {
-    const controls = new Map([...this.instances.values()].map((i) => [i.id, this.effectiveControls(i, withNoise)]));
+  private effectiveControls(inst: Instance): Num {
+    return this.noise ? inst.actual : inst.c;
+  }
+
+  private solve(): void {
+    const controls = new Map([...this.instances.values()].map((i) => [i.id, this.effectiveControls(i)]));
 
     let nodeCount = this.netlist.netCount;
     const internal = new Map<string, number>();
@@ -381,6 +439,7 @@ export class LabRuntime {
           if (!(key in inst.p)) throw new Error(`Device ${inst.id} has no parameter "${key}"`);
           inst.p[key] = value;
         },
+        rng: this.rng,
       },
       this.ctx(inst),
     );

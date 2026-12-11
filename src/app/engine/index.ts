@@ -9,5 +9,6 @@ export * from './device/types';
 export * from './domains/electric/mna';
 export * from './domains/electric/netlist';
 export * from './lab/runtime';
+export * from './lab/stats';
 export * from './lab/types';
 export * from './lab/variant';

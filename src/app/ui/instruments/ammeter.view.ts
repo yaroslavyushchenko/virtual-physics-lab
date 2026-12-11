@@ -8,7 +8,7 @@ import type { InstrumentView } from './view-registry';
   selector: 'svg[labAmmeter]',
   imports: [LabDigitalMeter],
   host: { overflow: 'visible' },
-  template: `<svg:g labDigitalMeter [display]="display()" [label]="device().label" />`,
+  template: `<svg:g labDigitalMeter [display]="display()" [label]="device().label" [device]="device()" />`,
 })
 export class AmmeterView {
   readonly device = input.required<DeviceSnapshot>();

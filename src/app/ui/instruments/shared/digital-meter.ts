@@ -1,4 +1,5 @@
 import { Component, input } from '@angular/core';
+import type { DeviceSnapshot } from '../../../engine';
 import { LabPlate } from './plate';
 import { LabTerminal } from './terminal';
 
@@ -14,7 +15,7 @@ import { LabTerminal } from './terminal';
     <svg:text x="126" y="45" text-anchor="end" font-size="20" fill="#1c1917" font-family="ui-monospace, monospace">
       {{ display() }}
     </svg:text>
-    <svg:g labPlate [x]="53" [y]="62" [width]="44" [text]="label()" />
+    <svg:g labPlate [x]="53" [y]="62" [width]="44" [text]="label()" [device]="device()" />
     <svg:g labTerminal [x]="45" [y]="102" sign="+" [labelDx]="-20" [labelDy]="5" />
     <svg:g labTerminal [x]="105" [y]="102" sign="-" [labelDx]="20" [labelDy]="5" />
   `,
@@ -22,4 +23,5 @@ import { LabTerminal } from './terminal';
 export class LabDigitalMeter {
   readonly display = input.required<string>();
   readonly label = input.required<string>();
+  readonly device = input<DeviceSnapshot>();
 }

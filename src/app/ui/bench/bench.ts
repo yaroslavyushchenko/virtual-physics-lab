@@ -6,6 +6,7 @@ import { LabDefs } from '../instruments/shared/defs';
 import { findView, type Direction, type TerminalAnchor } from '../instruments/view-registry';
 import { LabSession } from './lab-session';
 
+
 const WIRE_COLORS = ['#dc2626', '#2563eb', '#eab308', '#16a34a', '#9333ea', '#0891b2', '#ea580c', '#db2777', '#1f2937'];
 const UNIT: Record<Direction, readonly [number, number]> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 
@@ -17,17 +18,17 @@ const UNIT: Record<Direction, readonly [number, number]> = { up: [0, -1], down: 
 @Component({
   selector: 'lab-bench',
   imports: [NgComponentOutlet, LabDefs],
-  host: { class: 'block overflow-hidden rounded-xl bg-[#2f4a3f] shadow-inner ring-1 ring-zinc-950/10' },
+  host: { class: 'block overflow-hidden bg-[#2f4a3f]' },
   template: `
     @if (size(); as s) {
       <svg
         [attr.viewBox]="'0 0 ' + s.w + ' ' + s.h"
-        class="block size-full touch-none select-none"
+        class="block size-full touch-none overflow-visible select-none"
         role="img"
         [attr.aria-label]="'Лабораторний стіл: ' + session.lab()?.title"
       >
         <defs labDefs />
-        <rect [attr.width]="s.w" [attr.height]="s.h" fill="url(#lab-bench-texture)" />
+        <rect [attr.x]="-s.w" [attr.y]="-s.h" [attr.width]="3 * s.w" [attr.height]="3 * s.h" fill="url(#lab-bench-texture)" />
 
         <g pointer-events="none">
           @for (w of wires(); track w.key) {

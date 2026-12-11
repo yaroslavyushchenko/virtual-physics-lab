@@ -48,7 +48,7 @@ const OPEN_ANGLE = 48;
 
     <svg:rect x="18" y="40" width="22" height="20" rx="2" fill="url(#lab-brass)" stroke="#5c4310" stroke-width="0.8" pointer-events="none" />
 
-    <svg:g labPlate [x]="53" [y]="62" [width]="44" [text]="device().label" />
+    <svg:g labPlate [x]="53" [y]="62" [width]="44" [text]="device().label" [device]="device()" />
     <svg:g labTerminal [x]="22" [y]="86" />
     <svg:g labTerminal [x]="128" [y]="86" />
   `,

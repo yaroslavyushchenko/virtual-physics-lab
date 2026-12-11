@@ -29,7 +29,11 @@ export interface ContinuousControl {
   readonly min: number;
   readonly max: number;
   readonly default: number;
-  readonly steps?: { readonly coarse: number; readonly fine: number };
+  /**
+   * Nudge sizes. With errors enabled each step is scaled by a random factor in [1 − scatter, 1 + scatter]:
+   * a hand never moves a slider by exactly the same amount.
+   */
+  readonly steps?: { readonly coarse: number; readonly fine: number; readonly scatter?: number };
 }
 
 export interface DiscreteControl {
@@ -50,6 +54,10 @@ export interface DeviceCtx<P extends string, C extends string> {
   readonly p: Values<P>;
   readonly c: Values<C>;
   readonly inputs: Readonly<Record<string, number>>;
+  /** Device memory written by `rules` (timers, slowly varying random signals). */
+  readonly memory: Readonly<Record<string, number>>;
+  /** Whether instrument errors and random effects are enabled. */
+  readonly noise: boolean;
 }
 
 export type NodeRef = number;
@@ -79,6 +87,7 @@ export interface RuleContext<P extends string, R extends string> {
   readonly memory: Record<string, number>;
   emit(type: string, message: string, severity?: EventSeverity): void;
   setParam(key: P, value: number): void;
+  readonly rng: Rng;
 }
 
 export interface Dynamics<P extends string, C extends string, R extends string, S extends string> {
@@ -103,7 +112,10 @@ export interface DeviceDefinition<
   readonly dynamics?: Dynamics<P, C, R, S>;
   electric?(ctx: StampContext, x: DeviceCtx<P, C>): void;
   observe?(ctx: ObserveContext, x: DeviceCtx<P, C>): Values<R>;
-  /** Actual control values during a measurement (contact play etc.). */
+  /**
+   * Actual control values with errors enabled (contact play etc.). Drawn again each time
+   * a control of the device changes, and kept until the next change.
+   */
   perturb?(x: DeviceCtx<P, C>, rng: Rng): Partial<Values<C>>;
   /** Readings as shown by a real instrument (noise, readout resolution). */
   measure?(r: Values<R>, x: DeviceCtx<P, C>, rng: Rng): Values<R>;

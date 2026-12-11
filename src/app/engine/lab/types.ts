@@ -26,17 +26,25 @@ export interface DeviceEntry {
 /** Reads a variant parameter by 'device.param' (SI). */
 export type ParamReader = (path: string) => number;
 
+/** A quantity the student reads off an instrument and writes down; it is measured several times. */
 export interface JournalEntrySpec {
   readonly label: string;
   readonly unit: Unit;
-  /** 'device.control' or 'device.reading'. */
-  readonly capture: string;
   readonly hint?: string;
+  /** Instrument error of one reading (half a scale division), in `unit`. */
+  readonly instrumentError?: number;
+}
+
+export interface TrialsSpec {
+  /** Rows in a fresh journal. */
+  readonly default: number;
+  readonly max: number;
 }
 
 export interface AnswerSpec<J extends string> {
   readonly label: string;
   readonly unit: Unit;
+  /** Called with the mean of each journal series. */
   readonly formula: (journal: Values<J>, p: ParamReader) => number;
   readonly expected?: (p: ParamReader) => number;
 }
@@ -62,6 +70,8 @@ export interface LabDefinition<J extends string = string, A extends string = str
   readonly links?: readonly Link[];
   readonly constraints?: readonly ((p: ParamReader) => boolean)[];
   readonly journal: Readonly<Record<J, JournalEntrySpec>>;
+  /** How many times each journal quantity is measured. Default: one row. */
+  readonly trials?: TrialsSpec;
   readonly answer: Readonly<Record<A, AnswerSpec<J>>>;
   readonly hints?: (p: ParamReader, read: (path: string) => number) => readonly string[];
   readonly layout?: Readonly<Record<string, Placement>>;

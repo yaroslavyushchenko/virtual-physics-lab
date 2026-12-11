@@ -1,9 +1,11 @@
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { getDevice, type Unit } from '../../engine';
+import { getDevice, toSI, type Unit } from '../../engine';
 import { findLab } from '../../labs/lab-registry';
 import { LabBench } from '../bench/bench';
 import { LabSession } from '../bench/lab-session';
+import { labStorage } from '../bench/lab-storage';
+import { LabSchematic } from '../schematic/schematic';
 import { CatBadge } from '../catalyst/badge';
 import { CatButton } from '../catalyst/button';
 import { CatDescriptionDetails, CatDescriptionList, CatDescriptionTerm } from '../catalyst/description-list';
@@ -14,11 +16,11 @@ import { CatNavbar, CatNavbarDivider, CatNavbarItem, CatNavbarSection, CatNavbar
 import { CatInput, CatInputControl } from '../catalyst/input';
 import { CatSwitch } from '../catalyst/switch';
 import { CatStrong, CatText } from '../catalyst/text';
-import { formatValue } from '../format';
+import { formatNumber, formatValue, unitLabel } from '../format';
 
 const MAX_SEED = 1_000_000;
 
-type Tab = 'bench' | 'passport' | 'about';
+type Tab = 'bench' | 'schematic' | 'passport' | 'about';
 
 @Component({
   selector: 'lab-page',
@@ -27,6 +29,7 @@ type Tab = 'bench' | 'passport' | 'about';
   imports: [
     RouterLink,
     LabBench,
+    LabSchematic,
     CatBadge,
     CatButton,
     CatDescriptionDetails,
@@ -63,6 +66,7 @@ export class LabPage {
   protected readonly lab = computed(() => findLab(this.id()) ?? null);
   protected readonly tabs: readonly { id: Tab; label: string }[] = [
     { id: 'bench', label: 'Стіл' },
+    { id: 'schematic', label: 'Схема' },
     { id: 'passport', label: 'Паспорт приладів' },
     { id: 'about', label: 'Опис' },
   ];
@@ -70,26 +74,59 @@ export class LabPage {
   protected readonly showHints = signal(false);
   protected readonly checkOpen = signal(false);
 
-  protected readonly journalRows = computed(() => {
+  /** Journal columns: one per measured quantity. */
+  protected readonly columns = computed(() => {
     const lab = this.session.lab();
-    const journal = this.session.journal();
     if (!lab) return [];
-    return Object.entries(lab.journal).map(([key, spec]) => ({
-      key,
-      label: spec.label,
-      hint: spec.hint ?? '',
-      value: journal[key] === undefined ? '—' : formatValue(journal[key]!, spec.unit, 2),
-    }));
+    return this.session.series().map((s) => {
+      const spec = lab.journal[s.key]!;
+      const st = s.stats;
+      const f = (v: number, digits = 3) => formatNumber(v, spec.unit, digits);
+      return {
+        key: s.key,
+        label: spec.label,
+        unit: unitLabel(spec.unit),
+        hint: spec.hint ?? '',
+        cells: s.values.map((v) => (v === null ? '' : formatNumber(v, spec.unit))),
+        stats: st && {
+          n: st.n,
+          mean: f(st.mean),
+          sd: st.n > 1 ? f(st.sdMean) : '—',
+          t: st.n > 1 ? st.t.toLocaleString('uk-UA') : '—',
+          random: st.n > 1 ? f(st.random) : '—',
+          instrument: f(st.instrument),
+          total: f(st.total),
+        },
+      };
+    });
   });
+
+  protected readonly statRows = [
+    { key: 'n', label: 'n', title: 'Кількість дослідів' },
+    { key: 'mean', label: 'Середнє', title: 'Середнє арифметичне' },
+    { key: 'sd', label: 'S', title: 'Середнє квадратичне відхилення середнього' },
+    { key: 't', label: 't', title: 'Коефіцієнт Стьюдента' },
+    { key: 'random', label: 'Δвип = t·S', title: 'Випадкова похибка' },
+    { key: 'instrument', label: 'Δприл', title: 'Приладова похибка (половина ціни поділки)' },
+    { key: 'total', label: 'Δ', title: '√(Δвип² + Δприл²)' },
+  ] as const;
+
+  protected readonly rowIndexes = computed(() => Array.from({ length: this.session.trials() }, (_, i) => i));
 
   protected readonly results = computed(() =>
     this.session.results().map((r) => {
-      const error = r.value !== null && r.expected ? Math.abs(r.value - r.expected) / Math.abs(r.expected) : null;
+      const deviation = r.value !== null && r.expected ? Math.abs(r.value - r.expected) / Math.abs(r.expected) : null;
+      const relative = r.value !== null && r.error !== null && r.value !== 0 ? r.error / Math.abs(r.value) : null;
+      const percent = (x: number) => `${(x * 100).toLocaleString('uk-UA', { maximumFractionDigits: 2 })} %`;
       return {
         ...r,
-        valueText: r.value === null ? '—' : formatValue(r.value, r.unit),
-        expectedText: r.expected === null ? '—' : formatValue(r.expected, r.unit),
-        errorText: error === null ? '—' : `${(error * 100).toLocaleString('uk-UA', { maximumFractionDigits: 3 })} %`,
+        valueText: r.value === null ? '—' : formatValue(r.value, r.unit, 4),
+        errorText: r.error === null ? '—' : `± ${formatValue(r.error, r.unit, 4)}`,
+        relativeText: relative === null ? '—' : percent(relative),
+        expectedText: r.expected === null ? '—' : formatValue(r.expected, r.unit, 4),
+        deviationText: deviation === null ? '—' : percent(deviation),
+        /** Whether the true value lies inside value ± error. */
+        inside: r.value !== null && r.error !== null && r.expected !== null ? Math.abs(r.value - r.expected) <= r.error : null,
       };
     }),
   );
@@ -131,11 +168,27 @@ export class LabPage {
       const seed = Number.parseInt(this.variant() ?? '', 10);
       if (!lab) return;
       if (!Number.isFinite(seed)) {
-        untracked(() => this.goToVariant(randomSeed()));
+        untracked(() => this.goToVariant(labStorage.loadLastSeed(lab.id) ?? randomSeed()));
         return;
       }
       untracked(() => this.session.start(lab, seed));
     });
+  }
+
+  /** Accepts "12,34" as well as "12.34"; an empty cell clears the value. */
+  protected recordCell(key: string, trial: number, text: string): void {
+    const lab = this.session.lab();
+    if (!lab) return;
+    const trimmed = text.trim().replace(',', '.');
+    const value = Number.parseFloat(trimmed);
+    this.session.record(key, trial, trimmed === '' || !Number.isFinite(value) ? null : toSI(value, lab.journal[key]!.unit));
+  }
+
+  protected readonly resetOpen = signal(false);
+
+  protected confirmReset(): void {
+    this.resetOpen.set(false);
+    this.session.reset();
   }
 
   protected newVariant(): void {

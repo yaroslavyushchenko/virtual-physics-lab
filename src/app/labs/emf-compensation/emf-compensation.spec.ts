@@ -65,8 +65,9 @@ describe('EMF by compensation', () => {
       const b = setup(2, {}, seed);
       const l1p = solverBalance((l) => b.current(l, 0), b.w.L);
 
-      b.rt.record('l1', l1);
-      b.rt.record('l1p', l1p);
+      b.rt.setTrials(1);
+      b.rt.record('l1', 0, l1);
+      b.rt.record('l1p', 0, l1p);
       const [result] = b.rt.results();
       expect(result!.value).toBeCloseTo(result!.expected!, 9);
       expect(result!.value).toBeCloseTo(b.p('Ex.emf'), 9);
@@ -110,22 +111,43 @@ describe('EMF by compensation', () => {
     expect(Math.abs(current(0.05, 0))).toBeLessThan(1e-15);
   });
 
-  it('journal captures the rheochord position and the answer uses the formula', () => {
+  it('the answer uses the series means and propagates their errors', () => {
     const { rt } = setup(1);
-    rt.setControl('AB', 'position', 0.08);
-    expect(rt.capture('l1')).toBeCloseTo(0.08, 12);
+    expect(rt.trials).toBe(5);
+    rt.record('l1', 0, 0.08);
     expect(rt.results()[0]!.value).toBeNull();
-    rt.setControl('AB', 'position', 0.1);
-    rt.capture('l1p');
-    expect(rt.results()[0]!.value).toBeCloseTo((rt.params('En.emf') * 0.1) / 0.08, 12);
+    const l1 = [0.0801, 0.0799, 0.0803, 0.0797, 0.08];
+    const l1p = [0.1, 0.1002, 0.0998, 0.1001, 0.0999];
+    l1.forEach((v, i) => rt.record('l1', i, v));
+    l1p.forEach((v, i) => rt.record('l1p', i, v));
+    const [r] = rt.results();
+    const En = rt.params('En.emf');
+    expect(r!.value).toBeCloseTo((En * 0.1) / 0.08, 12);
+    // ε = √(ε₁² + ε₁′²), each Δ = √((t·S)² + Δприл²).
+    const [s1, s2] = rt.series().map((s) => s.stats!);
+    const eps = Math.hypot(s1!.total / s1!.mean, s2!.total / s2!.mean);
+    expect(r!.error! / r!.value!).toBeCloseTo(eps, 6);
+    expect(s1!.instrument).toBeCloseTo(0.0005, 12);
+    expect(s1!.t).toBeCloseTo(2.78, 12);
   });
 
-  it('coarse steps keep the fine offset of the slider', () => {
+  it('the journal grows and shrinks, keeping filled rows', () => {
+    const { rt } = setup(1);
+    rt.record('l1', 1, 0.07);
+    rt.setTrials(8);
+    expect(rt.journal['l1']).toHaveLength(8);
+    rt.setTrials(2);
+    expect(rt.journal['l1']).toEqual([null, 0.07]);
+    rt.setTrials(100);
+    expect(rt.trials).toBe(15);
+  });
+
+  it('without errors coarse steps keep the fine offset of the slider', () => {
     const { rt } = setup(1);
     rt.setControl('AB', 'position', 0.15);
     for (let i = 0; i < 6; i++) rt.nudge('AB', 'position', -1, 'fine');
     for (let i = 0; i < 3; i++) rt.nudge('AB', 'position', 1, 'coarse');
-    expect(rt.read('AB.position') * 100).toBeCloseTo(15.24, 9);
+    expect(rt.read('AB.position') * 100).toBeCloseTo(16.2, 9);
   });
 
   it('Eₓ is hidden from the student', () => {
@@ -140,7 +162,8 @@ describe('EMF by compensation', () => {
     rt.setControl('K1', 'closed', 0);
     expect(rt.hints()[0]).toContain('K₁');
     rt.setControl('K1', 'closed', 1);
-    expect(rt.hints()[0]).toContain('l*');
+    expect(rt.hints()[0]).toContain('Eₙ');
+    expect(rt.hints().join(' ')).not.toMatch(/l\* ≈/);
   });
 });
 
@@ -180,6 +203,87 @@ describe('Element protection', () => {
     current(0.3, 0);
     expect(rt.step(0.01).events.map((e) => e.type)).toContain('galvanometerOverload');
     expect(rt.step(0.01).events.map((e) => e.type)).not.toContain('galvanometerOverload');
+  });
+});
+
+/** Noise on, K1 closed, K2 at 1, R_d = 0. */
+function noisy(seed = 3) {
+  const rt = new LabRuntime(emfCompensationLab, { seed, noise: true });
+  rt.setControl('K1', 'closed', 1);
+  rt.setControl('K2', 'position', 1);
+  setResistance(rt, 0);
+  const p = rt.params;
+  const lStar = balancePosition({ E: p('E.emf'), r0: p('E.r'), R: p('AB.R'), L: p('AB.L') }, p('En.emf'));
+  return { rt, lStar };
+}
+
+describe('Sources of scatter', () => {
+  it('the contact lands off the pointer mark and stays there until the carriage moves', () => {
+    const { rt, lStar } = noisy();
+    const currents: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      rt.setControl('AB', 'position', lStar);
+      const a = rt.compute().devices['G']!.readings['current']!;
+      expect(rt.compute().devices['G']!.readings['current']).toBe(a);
+      currents.push(a);
+    }
+    // The same mark gives a different contact each time: the needle is not exactly at zero.
+    expect(new Set(currents).size).toBeGreaterThan(15);
+    expect(Math.max(...currents.map(Math.abs))).toBeGreaterThan(1e-6);
+  });
+
+  it('nudges move the carriage by uneven amounts', () => {
+    const { rt } = noisy();
+    rt.setControl('AB', 'position', 0.1);
+    const steps: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      const before = rt.read('AB.position');
+      rt.nudge('AB', 'position', 1, 'fine');
+      steps.push(rt.read('AB.position') - before);
+    }
+    for (const s of steps) {
+      expect(s).toBeGreaterThan(0.0005 * 0.3 - 1e-12);
+      expect(s).toBeLessThan(0.0005 * 1.7 + 1e-12);
+    }
+    expect(new Set(steps.map((s) => s.toFixed(9))).size).toBeGreaterThan(5);
+  });
+
+  it('the loaded working cell runs down', () => {
+    const { rt } = noisy();
+    const start = rt.currentParam('E', 'emf');
+    for (let i = 0; i < 600; i++) rt.step(0.1);
+    const ratio = rt.currentParam('E', 'emf') / start;
+    // 0.05 %/min for one minute, plus a random walk of 0.02 %/√min.
+    expect(ratio).toBeLessThan(1);
+    expect(ratio).toBeGreaterThan(1 - 0.0005 - 0.001);
+  });
+
+  it('without errors the working cell is stable and the needle has no friction', () => {
+    const rt = new LabRuntime(emfCompensationLab, { seed: 3, noise: false });
+    rt.setControl('K1', 'closed', 1);
+    const start = rt.currentParam('E', 'emf');
+    for (let i = 0; i < 100; i++) rt.step(0.1);
+    expect(rt.currentParam('E', 'emf')).toBe(start);
+  });
+
+  it('the needle sticks: a drive below the friction threshold does not move it from rest', () => {
+    const { rt, lStar } = noisy(5);
+    rt.setControl('Rd', 'value', 0);
+    const G = rt.snapshot().devices['G']!;
+    const stiction = G.params['stiction']!;
+    const sensitivity = G.params['sensitivity']!;
+    // Find a contact that gives a deflection well inside the dead band, then let the needle settle.
+    let theta = 0;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      rt.setControl('AB', 'position', lStar);
+      const target = sensitivity * rt.compute().devices['G']!.readings['current']!;
+      if (Math.abs(target) > stiction * 0.5) continue;
+      for (let i = 0; i < 300; i++) theta = rt.step(0.01).devices['G']!.state['theta']!;
+      // The needle rests within the dead band around the drive, not necessarily on it.
+      expect(Math.abs(theta - target)).toBeLessThanOrEqual(stiction + 0.5);
+      return;
+    }
+    throw new Error('no contact position inside the dead band');
   });
 });
 

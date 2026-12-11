@@ -62,7 +62,7 @@ const polar = (r: number, a: number) => {
     <svg:circle cx="120" cy="176" r="6" [attr.fill]="over() ? '#ef4444' : '#3f1d1d'" [attr.filter]="over() ? 'url(#lab-glow)' : null" />
     <svg:text x="132" y="180" font-size="9" fill="#a8a29e">зашкалювання</svg:text>
 
-    <svg:g labPlate [x]="14" [y]="166" [width]="40" [text]="device().label" />
+    <svg:g labPlate [x]="10" [y]="-30" align="start" [text]="device().label" [device]="device()" />
     <svg:g labTerminal [x]="70" [y]="190" sign="+" [labelDx]="-22" [labelDy]="5" />
     <svg:g labTerminal [x]="200" [y]="190" sign="-" [labelDx]="22" [labelDy]="5" />
   `,

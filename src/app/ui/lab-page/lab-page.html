@@ -57,10 +57,10 @@
     @switch (tab()) {
       @case ('bench') {
         <div class="flex min-h-0 flex-1 flex-col lg:flex-row">
-          <div class="relative min-h-[60svh] min-w-0 flex-1 p-3 lg:min-h-0">
+          <div class="relative min-h-[60svh] min-w-0 flex-1 lg:min-h-0">
             <lab-bench class="h-full" />
             @if (showHints() && session.hints().length > 0) {
-              <div class="absolute top-6 left-6 max-w-md rounded-lg bg-amber-50/95 p-3 shadow-sm ring-1 ring-amber-200">
+              <div class="absolute top-3 left-3 max-w-md rounded-lg bg-amber-50/95 p-3 shadow-sm ring-1 ring-amber-200">
                 @for (hint of session.hints(); track hint) {
                   <p class="text-sm/6 text-amber-900">{{ hint }}</p>
                 }
@@ -69,21 +69,91 @@
           </div>
 
           <aside class="w-full shrink-0 overflow-y-auto border-zinc-950/5 bg-white p-6 lg:w-96 lg:border-l">
-            <h2 catSubheading>Журнал вимірювань</h2>
-            <ul class="mt-3 divide-y divide-zinc-950/5">
-              @for (row of journalRows(); track row.key) {
-                <li class="flex items-center gap-3 py-3">
-                  <div class="min-w-0 flex-1">
-                    <p class="text-sm/6 font-medium text-zinc-950">{{ row.label }}</p>
-                    <p class="text-xs/5 text-zinc-500">{{ row.hint }}</p>
-                  </div>
-                  <span class="text-sm/6 text-zinc-950 tabular-nums">{{ row.value }}</span>
-                  <button catButton plain type="button" (click)="session.capture(row.key)">Записати</button>
-                </li>
-              }
-            </ul>
+            <div class="flex items-baseline justify-between gap-3">
+              <h2 catSubheading>Журнал вимірювань</h2>
+              <button catButton plain type="button" (click)="resetOpen.set(true)">Очистити</button>
+            </div>
+            <p catText class="mt-1">Положення контакту за шкалою реохорда, у {{ columns()[0]?.unit }}.</p>
 
-            <button catButton outline class="mt-4 w-full" type="button" (click)="session.measure()">Зняти покази приладів</button>
+            <table class="mt-4 w-full text-sm/6 text-zinc-950">
+              <thead class="text-zinc-500">
+                <tr class="border-b border-zinc-950/10">
+                  <th class="w-8 py-2 pr-2 text-left font-medium">№</th>
+                  @for (c of columns(); track c.key) {
+                    <th class="px-1 py-2 text-left font-medium" [attr.title]="c.hint">{{ c.label }}, {{ c.unit }}</th>
+                  }
+                </tr>
+              </thead>
+              <tbody>
+                @for (i of rowIndexes(); track i) {
+                  <tr class="border-b border-zinc-950/5">
+                    <td class="py-1 pr-2 text-zinc-500 tabular-nums">{{ i + 1 }}</td>
+                    @for (c of columns(); track c.key) {
+                      <td class="px-1 py-1">
+                        <input
+                          type="text"
+                          inputmode="decimal"
+                          autocomplete="off"
+                          class="w-full rounded-md border border-zinc-950/10 bg-white px-2 py-1 text-sm/6 tabular-nums focus:border-zinc-950/30 focus:outline-2 focus:outline-blue-500"
+                          [attr.aria-label]="c.label + ', дослід ' + (i + 1)"
+                          [value]="c.cells[i]"
+                          (change)="recordCell(c.key, i, $any($event.target).value)"
+                        />
+                      </td>
+                    }
+                  </tr>
+                }
+              </tbody>
+            </table>
+            <div class="mt-2 flex gap-2">
+              <button catButton outline type="button" [disabled]="session.trials() >= session.maxTrials" (click)="session.setTrials(session.trials() + 1)">
+                + Дослід
+              </button>
+              <button catButton plain type="button" [disabled]="session.trials() <= 1" (click)="session.setTrials(session.trials() - 1)">
+                − Дослід
+              </button>
+            </div>
+
+            <h3 class="mt-6 text-sm/6 font-semibold text-zinc-950">Середні значення</h3>
+            <dl class="mt-1 text-sm/6 tabular-nums">
+              @for (c of columns(); track c.key) {
+                <div class="flex items-baseline justify-between gap-3 py-0.5">
+                  <dt class="text-zinc-500">{{ c.label }}</dt>
+                  <dd class="text-zinc-950">
+                    @if (c.stats; as st) {
+                      {{ st.mean }} ± {{ st.total }} {{ c.unit }}
+                    } @else {
+                      —
+                    }
+                  </dd>
+                </div>
+              }
+            </dl>
+            <details class="group mt-2">
+              <summary class="cursor-pointer text-sm/6 text-zinc-500 select-none hover:text-zinc-950">Як рахується похибка (P = 0,95)</summary>
+              <table class="mt-2 w-full text-sm/6 text-zinc-950 tabular-nums">
+                <thead class="text-zinc-500">
+                  <tr class="border-b border-zinc-950/10">
+                    <th class="py-1 text-left font-medium"></th>
+                    @for (c of columns(); track c.key) {
+                      <th class="py-1 text-right font-medium">{{ c.label }}, {{ c.unit }}</th>
+                    }
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of statRows; track row.key) {
+                    <tr class="border-b border-zinc-950/5">
+                      <td class="py-1 text-zinc-500" [attr.title]="row.title">{{ row.label }}</td>
+                      @for (c of columns(); track c.key) {
+                        <td class="py-1 text-right">{{ c.stats ? $any(c.stats)[row.key] : '—' }}</td>
+                      }
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </details>
+
+            <button catButton outline class="mt-6 w-full" type="button" (click)="session.measure()">Зняти покази приладів</button>
             @if (readingRows().length > 0) {
               <dl catDescriptionList class="mt-3">
                 @for (r of readingRows(); track r.key) {
@@ -100,6 +170,14 @@
               <div class="mt-3 flex items-baseline justify-between gap-3">
                 <span class="text-sm/6 text-zinc-500">{{ r.label }}</span>
                 <span catStrong class="text-sm/6 tabular-nums">{{ r.valueText }}</span>
+              </div>
+              <div class="mt-1 flex items-baseline justify-between gap-3">
+                <span class="text-sm/6 text-zinc-500">Абсолютна похибка</span>
+                <span class="text-sm/6 text-zinc-950 tabular-nums">{{ r.errorText }}</span>
+              </div>
+              <div class="mt-1 flex items-baseline justify-between gap-3">
+                <span class="text-sm/6 text-zinc-500">Відносна похибка ε</span>
+                <span class="text-sm/6 text-zinc-950 tabular-nums">{{ r.relativeText }}</span>
               </div>
             }
             <button catButton class="mt-4 w-full" type="button" [disabled]="results()[0]?.value === null" (click)="checkOpen.set(true)">
@@ -124,6 +202,12 @@
               </ul>
             }
           </aside>
+        </div>
+      }
+
+      @case ('schematic') {
+        <div class="min-h-0 flex-1 overflow-auto bg-white">
+          <lab-schematic class="h-full" />
         </div>
       }
 
@@ -169,6 +253,15 @@
     }
   </div>
 
+  <cat-dialog [(open)]="resetOpen" size="sm">
+    <h2 catDialogTitle>Очистити журнал?</h2>
+    <p catDialogDescription>Усі записані значення цього варіанта буде видалено, а прилади повернуться в початковий стан.</p>
+    <div catDialogActions>
+      <button catButton plain type="button" (click)="resetOpen.set(false)">Скасувати</button>
+      <button catButton color="red" type="button" (click)="confirmReset()">Очистити</button>
+    </div>
+  </cat-dialog>
+
   <cat-dialog [(open)]="checkOpen" size="md">
     <h2 catDialogTitle>Перевірка результату</h2>
     <p catDialogDescription>Порівняння обчисленого значення з істинним значенням варіанта.</p>
@@ -176,12 +269,21 @@
       @for (r of results(); track r.key) {
         <dl catDescriptionList>
           <dt catDescriptionTerm>Обчислено</dt>
-          <dd catDescriptionDetails class="tabular-nums">{{ r.valueText }}</dd>
+          <dd catDescriptionDetails class="tabular-nums">{{ r.valueText }} {{ r.errorText }}</dd>
           <dt catDescriptionTerm>Істинне значення</dt>
           <dd catDescriptionDetails class="tabular-nums">{{ r.expectedText }}</dd>
-          <dt catDescriptionTerm>Відносна похибка</dt>
-          <dd catDescriptionDetails class="tabular-nums">{{ r.errorText }}</dd>
+          <dt catDescriptionTerm>Відхилення від істинного</dt>
+          <dd catDescriptionDetails class="tabular-nums">{{ r.deviationText }}</dd>
         </dl>
+        @if (r.inside !== null) {
+          <p class="mt-4 text-sm/6" [class]="r.inside ? 'text-emerald-700' : 'text-amber-700'">
+            {{
+              r.inside
+                ? 'Істинне значення лежить у межах довірчого інтервалу.'
+                : 'Істинне значення поза довірчим інтервалом: перевірте відліки або зробіть більше дослідів.'
+            }}
+          </p>
+        }
       }
     </div>
     <div catDialogActions>
