@@ -1,0 +1,82 @@
+import { defineLab, uniform } from '../../engine';
+import { balancePosition, emfFromLengths } from './theory';
+
+/**
+ * Working circuit:  E(+) — K1 — A ═══ rheochord ═══ B — E(−)
+ * Comparison branch: A — (+)En(−) — K2·1 ┐
+ *                    A — (+)Ex(−) — K2·2 ┴ K2·common — G — Rd — C (slider)
+ * Both cells face A with their plus terminal, i.e. they oppose U_AC.
+ */
+export const emfCompensationLab = defineLab({
+  id: 'emf-compensation',
+  title: 'Вимірювання ЕРС методом компенсації',
+  description:
+    'Потенціометр з реохордом. Знайдіть положення повзунка, за яких струм через гальванометр дорівнює нулю, ' +
+    'спочатку для нормального елемента Eₙ, потім для досліджуваного Eₓ, і обчисліть Eₓ.',
+
+  devices: {
+    E: { type: 'battery', label: 'E', params: { emf: uniform(3.5, 4.5), r: uniform(0.1, 1) } },
+    K1: { type: 'key', label: 'K₁' },
+    AB: { type: 'rheochord', label: 'Реохорд', params: { L: 30, R: uniform(9.5, 10.5) } },
+    En: { type: 'standard-cell', label: 'Eₙ', params: { emf: 1.0183, r: uniform(1, 5) } },
+    Ex: { type: 'battery', label: 'Eₓ', params: { emf: uniform(1.0, 1.6), r: uniform(1, 5) }, hidden: ['emf'] },
+    K2: { type: 'selector-switch', label: 'K₂' },
+    G: { type: 'galvanometer', label: 'G', params: { R: 20 } },
+    Rd: { type: 'resistance-box', label: 'R_д' },
+  },
+
+  wires: [
+    ['E.+', 'K1.b'],
+    ['K1.a', 'AB.A'],
+    ['AB.B', 'E.-'],
+    ['AB.A', 'En.+'],
+    ['AB.A', 'Ex.+'],
+    ['En.-', 'K2.1'],
+    ['Ex.-', 'K2.2'],
+    ['K2.common', 'G.+'],
+    ['G.-', 'Rd.a'],
+    ['Rd.b', 'AB.slider'],
+  ],
+
+  // Balance is only reachable if the voltage across the whole wire exceeds both EMFs.
+  constraints: [(p) => (p('E.emf') * p('AB.R')) / (p('AB.R') + p('E.r')) > 1.02 * Math.max(p('En.emf'), p('Ex.emf'))],
+
+  journal: {
+    l1: { label: 'l₁', unit: 'cm', capture: 'AB.position', hint: 'K₂ = 1 (нормальний елемент), стрілка на нулі' },
+    l1p: { label: 'l₁′', unit: 'cm', capture: 'AB.position', hint: 'K₂ = 2 (досліджуваний елемент), стрілка на нулі' },
+  },
+
+  answer: {
+    Ex: {
+      label: 'Eₓ = Eₙ · l₁′ / l₁',
+      unit: 'V',
+      formula: (j, p) => emfFromLengths(p('En.emf'), j.l1, j.l1p),
+      expected: (p) => p('Ex.emf'),
+    },
+  },
+
+  hints: (p, read) => {
+    if (read('K1.closed') !== 1) return ['Замкніть ключ K₁: без робочого струму на реохорді немає напруги.'];
+    const k = read('K2.position');
+    if (k === 0) return ['Поставте K₂ у положення 1, щоб порівняти реохорд з нормальним елементом Eₙ.'];
+    const w = { E: p('E.emf'), r0: p('E.r'), R: p('AB.R'), L: p('AB.L') };
+    const lStar = balancePosition(w, p(k === 1 ? 'En.emf' : 'Ex.emf')) * 100;
+    const tips = [`Компенсація для ${k === 1 ? 'Eₙ' : 'Eₓ'}: l* ≈ ${lStar.toFixed(2).replace('.', ',')} см.`];
+    if (read('Rd.R') < 1 && Math.abs(read('AB.position') * 100 - lStar) > 0.5) {
+      tips.push('Додатковий опір на нулі далеко від компенсації шкодить нормальному елементу й гальванометру.');
+    }
+    return tips;
+  },
+
+  bench: { width: 1180, height: 950 },
+  layout: {
+    K1: { x: 60, y: 80 },
+    E: { x: 920, y: 80 },
+    En: { x: 60, y: 280 },
+    Ex: { x: 60, y: 480 },
+    K2: { x: 330, y: 360 },
+    G: { x: 560, y: 260 },
+    Rd: { x: 640, y: 550 },
+    AB: { x: 60, y: 770 },
+  },
+});

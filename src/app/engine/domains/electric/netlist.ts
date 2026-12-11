@@ -1,0 +1,78 @@
+import { UnionFind } from '../../core/union-find';
+import type { AnyDevice } from '../../device/types';
+
+export type Wire = readonly [from: string, to: string];
+
+export interface PortAddress {
+  readonly deviceId: string;
+  readonly portId: string;
+}
+
+/** "device.port": the device id has no dots, everything after the first dot is the port. */
+export function parseAddress(address: string): PortAddress {
+  const dot = address.indexOf('.');
+  if (dot <= 0 || dot === address.length - 1) {
+    throw new Error(`Address "${address}" must look like "device.port"`);
+  }
+  return { deviceId: address.slice(0, dot), portId: address.slice(dot + 1) };
+}
+
+export interface Netlist {
+  readonly netCount: number;
+  netOf(deviceId: string, portId: string): number;
+  readonly members: readonly (readonly string[])[];
+  readonly warnings: readonly string[];
+}
+
+export function buildNetlist(devices: ReadonlyMap<string, AnyDevice>, wires: readonly Wire[]): Netlist {
+  const keys: string[] = [];
+  const index = new Map<string, number>();
+  for (const [deviceId, def] of devices) {
+    for (const portId of Object.keys(def.ports)) {
+      index.set(`${deviceId}.${portId}`, keys.length);
+      keys.push(`${deviceId}.${portId}`);
+    }
+  }
+
+  const resolve = (address: string): { i: number; domain: string } => {
+    const { deviceId, portId } = parseAddress(address);
+    const def = devices.get(deviceId);
+    if (!def) throw new Error(`Wire refers to unknown device "${deviceId}" (${address})`);
+    const i = index.get(address);
+    if (i === undefined) {
+      throw new Error(`Device "${deviceId}" (${def.type}) has no port "${portId}". Ports: ${Object.keys(def.ports).join(', ')}`);
+    }
+    return { i, domain: def.ports[portId]!.domain };
+  };
+
+  const uf = new UnionFind(keys.length);
+  const connected = new Set<string>();
+  for (const [from, to] of wires) {
+    const a = resolve(from);
+    const b = resolve(to);
+    if (a.domain !== b.domain) throw new Error(`Wire ${from} — ${to} connects different domains`);
+    uf.union(a.i, b.i);
+    connected.add(from).add(to);
+  }
+
+  const netIds = new Map<number, number>();
+  const netOfPort = keys.map((_, i) => {
+    const root = uf.find(i);
+    if (!netIds.has(root)) netIds.set(root, netIds.size);
+    return netIds.get(root)!;
+  });
+
+  const members: string[][] = Array.from({ length: netIds.size }, () => []);
+  keys.forEach((key, i) => members[netOfPort[i]!]!.push(key));
+
+  return {
+    netCount: netIds.size,
+    members,
+    warnings: keys.filter((k) => !connected.has(k)).map((k) => `Port ${k} is not connected`),
+    netOf(deviceId, portId) {
+      const i = index.get(`${deviceId}.${portId}`);
+      if (i === undefined) throw new Error(`Device "${deviceId}" has no port "${portId}"`);
+      return netOfPort[i]!;
+    },
+  };
+}
