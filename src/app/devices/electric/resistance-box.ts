@@ -1,48 +1,60 @@
-import { defineDevice, type ControlSpec } from '../../engine';
+import { defineDevice } from '../../engine';
 
-const MAX_DECADES = 7;
-const DIGITS = Array.from({ length: 10 }, (_, d) => ({ value: d, label: String(d) }));
-const DECADE_LABELS = ['×1 Ом', '×10 Ом', '×100 Ом', '×1 кОм', '×10 кОм', '×100 кОм', '×1 МОм'];
-
-export const decadeKey = (i: number): string => `d${i}`;
-
-/** Splits a resistance into decade digits, lowest decade first (clamped to the box range). */
-export function decadeDigits(ohms: number, decades: number): number[] {
-  const max = 10 ** decades - 1;
-  let rest = Math.round(Math.min(max, Math.max(0, ohms)));
-  return Array.from({ length: decades }, () => {
-    const d = rest % 10;
-    rest = Math.floor(rest / 10);
-    return d;
-  });
+export interface ResistanceRange {
+  readonly value: number;
+  readonly unit: string;
+  readonly factor: string;
 }
 
-/** Decade resistance box: one 0…9 knob per decade, R = Σ dᵢ·10ⁱ. */
+/** Range switch positions: the multiplier in ohms, shown as a unit plus a small factor. */
+export const RESISTANCE_RANGES: readonly ResistanceRange[] = [
+  { value: 1, unit: 'Ом', factor: '×1' },
+  { value: 10, unit: 'Ом', factor: '×10' },
+  { value: 100, unit: 'Ом', factor: '×100' },
+  { value: 1e3, unit: 'кОм', factor: '×1' },
+  { value: 1e4, unit: 'кОм', factor: '×10' },
+  { value: 1e5, unit: 'кОм', factor: '×100' },
+  { value: 1e6, unit: 'МОм', factor: '×1' },
+];
+
+const SCALE_MAX = 10;
+
+/** Controls that give `ohms`: the lowest range that still reaches it, and the slider position. */
+export function resistanceControls(ohms: number): { range: number; value: number } {
+  const target = Math.max(0, ohms);
+  const range =
+    RESISTANCE_RANGES.find((r) => target <= r.value * SCALE_MAX)?.value ?? RESISTANCE_RANGES.at(-1)!.value;
+  return { range, value: Math.min(SCALE_MAX, target / range) };
+}
+
+/** Variable resistance box: one 0…10 slider and a range multiplier, R = value × range. */
 export const resistanceBox = defineDevice({
   type: 'resistance-box',
   title: 'Магазин опорів',
   ports: { a: { domain: 'electric' }, b: { domain: 'electric' } },
-  params: {
-    decades: { label: 'Кількість декад', unit: '', default: MAX_DECADES, min: 1, max: MAX_DECADES },
-  },
-  controls: (p) => {
-    const specs: Record<string, ControlSpec> = {};
-    for (let i = 0; i < Math.min(MAX_DECADES, p.decades); i++) {
-      specs[decadeKey(i)] = { kind: 'discrete', label: DECADE_LABELS[i]!, options: DIGITS, default: 9 };
-    }
-    return specs;
-  },
+  params: {},
+  controls: () => ({
+    range: {
+      kind: 'discrete',
+      label: 'Діапазон',
+      options: RESISTANCE_RANGES.map((r) => ({ value: r.value, label: `${r.factor} ${r.unit}` })),
+      default: RESISTANCE_RANGES.at(-1)!.value,
+    },
+    value: {
+      kind: 'continuous',
+      label: 'Положення повзунка',
+      unit: '',
+      min: 0,
+      max: SCALE_MAX,
+      default: SCALE_MAX,
+      steps: { coarse: 0.5, fine: 0.01 },
+    },
+  }),
   readings: {
     R: { label: 'Опір', unit: 'Ohm' },
   },
-  electric(ctx, x) {
-    ctx.resistor(ctx.port('a'), ctx.port('b'), totalResistance(x.c, x.p.decades));
+  electric(ctx, { c }) {
+    ctx.resistor(ctx.port('a'), ctx.port('b'), c.value * c.range);
   },
-  observe: (_ctx, x) => ({ R: totalResistance(x.c, x.p.decades) }),
+  observe: (_ctx, { c }) => ({ R: c.value * c.range }),
 });
-
-function totalResistance(c: Readonly<Record<string, number>>, decades: number): number {
-  let R = 0;
-  for (let i = 0; i < Math.min(MAX_DECADES, decades); i++) R += (c[decadeKey(i)] ?? 0) * 10 ** i;
-  return R;
-}

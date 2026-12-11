@@ -52,7 +52,11 @@ export type Link = readonly [from: string, to: string];
 export interface LabDefinition<J extends string = string, A extends string = string> {
   readonly id: string;
   readonly title: string;
+  /** Subject area shown on the lab card, e.g. 'Електрика'. */
+  readonly topic?: string;
   readonly description?: string;
+  /** Step-by-step procedure shown on the description tab. */
+  readonly procedure?: readonly string[];
   readonly devices: Readonly<Record<string, DeviceEntry>>;
   readonly wires: readonly Wire[];
   readonly links?: readonly Link[];

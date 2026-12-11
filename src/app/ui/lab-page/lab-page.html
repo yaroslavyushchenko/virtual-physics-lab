@@ -1,143 +1,173 @@
 @if (lab(); as lab) {
-  <div class="flex flex-wrap items-end justify-between gap-4">
-    <div class="max-w-3xl">
-      <h1 catHeading>{{ lab.title }}</h1>
-      @if (lab.description) {
-        <p catText class="mt-2">{{ lab.description }}</p>
-      }
-    </div>
-    <div class="flex flex-wrap items-end gap-3">
-      <div catField class="w-40">
-        <label catLabel for="seed">Номер варіанта</label>
-        <span catInputControl>
-          <input
-            catInput
-            id="seed"
-            type="number"
-            inputmode="numeric"
-            [value]="session.seed()"
-            (change)="openVariant($any($event.target).value)"
-          />
-        </span>
-      </div>
-      <button catButton outline type="button" (click)="newVariant()">Новий варіант</button>
-    </div>
-  </div>
-
-  @if (session.error(); as error) {
-    <p class="mt-6 rounded-lg bg-red-50 p-4 text-sm text-red-700 ring-1 ring-red-200">{{ error }}</p>
-  }
-
-  <div class="mt-6 flex flex-wrap gap-x-10 gap-y-4">
-    <div catSwitchField class="min-w-64">
-      <label catLabel>Похибки приладів</label>
-      <button catSwitch color="emerald" aria-label="Похибки приладів" [checked]="session.noise()" (checkedChange)="session.setNoise($event)"></button>
-    </div>
-    <div catSwitchField class="min-w-64">
-      <label catLabel>Підказки</label>
-      <button catSwitch color="emerald" aria-label="Підказки" [(checked)]="showHints"></button>
-    </div>
-  </div>
-
-  @if (showHints() && session.hints().length > 0) {
-    <div class="mt-4 rounded-lg bg-amber-50 p-4 ring-1 ring-amber-200">
-      @for (hint of session.hints(); track hint) {
-        <p class="text-sm/6 text-amber-900">{{ hint }}</p>
-      }
-    </div>
-  }
-
-  <lab-bench class="mt-6" />
-
-  <div class="mt-10 grid gap-10 lg:grid-cols-2">
-    <section>
-      <h2 catSubheading>Журнал вимірювань</h2>
-      <cat-table class="mt-4 [--gutter:--spacing(2)]">
-        <thead catThead>
-          <tr>
-            <th catTh>Величина</th>
-            <th catTh>Умова</th>
-            <th catTh class="text-right">Значення</th>
-            <th catTh></th>
-          </tr>
-        </thead>
-        <tbody>
-          @for (row of journalRows(); track row.key) {
-            <tr>
-              <td catTd class="font-medium">{{ row.label }}</td>
-              <td catTd class="text-zinc-500 whitespace-normal">{{ row.hint }}</td>
-              <td catTd class="text-right tabular-nums">{{ row.value }}</td>
-              <td catTd class="text-right">
-                <button catButton plain type="button" (click)="session.capture(row.key)">Записати</button>
-              </td>
-            </tr>
+  <div class="flex h-svh flex-col bg-zinc-100">
+    <header class="shrink-0 border-b border-zinc-950/5 bg-white px-4">
+      <nav catNavbar class="flex-wrap gap-x-4 gap-y-1">
+        <a catNavbarItem routerLink="/">
+          <svg data-slot="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path
+              fill-rule="evenodd"
+              d="M11.78 5.22a.75.75 0 0 1 0 1.06L8.06 10l3.72 3.72a.75.75 0 1 1-1.06 1.06l-4.25-4.25a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z"
+              clip-rule="evenodd"
+            />
+          </svg>
+          Усі роботи
+        </a>
+        <div catNavbarDivider></div>
+        <h1 class="min-w-0 truncate text-sm/6 font-semibold text-zinc-950">{{ lab.title }}</h1>
+        <div catNavbarDivider class="max-md:hidden"></div>
+        <div catNavbarSection role="tablist" aria-label="Розділи роботи">
+          @for (t of tabs; track t.id) {
+            <button catNavbarItem type="button" role="tab" [attr.aria-selected]="tab() === t.id" [current]="tab() === t.id" (click)="tab.set(t.id)">
+              {{ t.label }}
+            </button>
           }
-        </tbody>
-      </cat-table>
-
-      <div class="mt-6 flex flex-wrap items-center gap-3">
-        <button catButton outline type="button" (click)="session.measure()">Зняти покази приладів</button>
-      </div>
-      @if (readingRows().length > 0) {
-        <dl catDescriptionList class="mt-4">
-          @for (r of readingRows(); track r.key) {
-            <dt catDescriptionTerm>{{ r.label }}</dt>
-            <dd catDescriptionDetails class="tabular-nums">{{ r.value }}</dd>
-          }
-        </dl>
-      }
-    </section>
-
-    <section>
-      <h2 catSubheading>Результат</h2>
-      <dl catDescriptionList class="mt-4">
-        @for (r of results(); track r.key) {
-          <dt catDescriptionTerm>{{ r.label }}</dt>
-          <dd catDescriptionDetails class="tabular-nums"><span catStrong>{{ r.valueText }}</span></dd>
-        }
-      </dl>
-      <button catButton class="mt-6" type="button" [disabled]="results()[0]?.value === null" (click)="checkOpen.set(true)">
-        Перевірити
-      </button>
-
-      <hr catDivider soft class="my-8" />
-
-      <h2 catSubheading>Події</h2>
-      @if (session.events().length === 0) {
-        <p catText class="mt-2">Подій немає.</p>
-      } @else {
-        <ul class="mt-4 space-y-3">
-          @for (e of session.events(); track $index) {
-            <li class="flex items-start gap-3">
-              <span catBadge [color]="e.severity === 'danger' ? 'red' : e.severity === 'warning' ? 'amber' : 'zinc'">
-                {{ formatTime(e.time) }}
-              </span>
-              <p catText>{{ e.message }}</p>
-            </li>
-          }
-        </ul>
-      }
-    </section>
-  </div>
-
-  <details class="group mt-10">
-    <summary class="cursor-pointer text-sm/6 font-semibold text-zinc-950">Паспортні дані приладів</summary>
-    <div class="mt-4 grid gap-8 md:grid-cols-2">
-      @for (d of passport(); track d.id) {
-        @if (d.params.length > 0) {
-          <div>
-            <h3 catSubheading>{{ d.title }}</h3>
-            <dl catDescriptionList class="mt-2">
-              @for (p of d.params; track p.key) {
-                <dt catDescriptionTerm>{{ p.label }}</dt>
-                <dd catDescriptionDetails class="tabular-nums">{{ p.value }}</dd>
-              }
-            </dl>
+        </div>
+        <div catNavbarSpacer></div>
+        <div catNavbarSection class="flex-wrap gap-x-5 gap-y-2">
+          <label class="flex items-center gap-2 text-sm/6 text-zinc-950">
+            <span class="text-zinc-500">Варіант</span>
+            <span catInputControl class="w-28">
+              <input
+                catInput
+                type="number"
+                inputmode="numeric"
+                aria-label="Номер варіанта"
+                [value]="session.seed()"
+                (change)="openVariant($any($event.target).value)"
+              />
+            </span>
+          </label>
+          <button catButton outline type="button" (click)="newVariant()">Новий</button>
+          <div class="flex items-center gap-2">
+            <button catSwitch color="emerald" aria-label="Похибки приладів" [checked]="session.noise()" (checkedChange)="session.setNoise($event)"></button>
+            <span class="text-sm/6 text-zinc-950">Похибки</span>
           </div>
-        }
+          <div class="flex items-center gap-2">
+            <button catSwitch color="emerald" aria-label="Підказки" [(checked)]="showHints"></button>
+            <span class="text-sm/6 text-zinc-950">Підказки</span>
+          </div>
+        </div>
+      </nav>
+    </header>
+
+    @if (session.error(); as error) {
+      <p class="m-4 rounded-lg bg-red-50 p-4 text-sm text-red-700 ring-1 ring-red-200">{{ error }}</p>
+    }
+
+    @switch (tab()) {
+      @case ('bench') {
+        <div class="flex min-h-0 flex-1 flex-col lg:flex-row">
+          <div class="relative min-h-[60svh] min-w-0 flex-1 p-3 lg:min-h-0">
+            <lab-bench class="h-full" />
+            @if (showHints() && session.hints().length > 0) {
+              <div class="absolute top-6 left-6 max-w-md rounded-lg bg-amber-50/95 p-3 shadow-sm ring-1 ring-amber-200">
+                @for (hint of session.hints(); track hint) {
+                  <p class="text-sm/6 text-amber-900">{{ hint }}</p>
+                }
+              </div>
+            }
+          </div>
+
+          <aside class="w-full shrink-0 overflow-y-auto border-zinc-950/5 bg-white p-6 lg:w-96 lg:border-l">
+            <h2 catSubheading>Журнал вимірювань</h2>
+            <ul class="mt-3 divide-y divide-zinc-950/5">
+              @for (row of journalRows(); track row.key) {
+                <li class="flex items-center gap-3 py-3">
+                  <div class="min-w-0 flex-1">
+                    <p class="text-sm/6 font-medium text-zinc-950">{{ row.label }}</p>
+                    <p class="text-xs/5 text-zinc-500">{{ row.hint }}</p>
+                  </div>
+                  <span class="text-sm/6 text-zinc-950 tabular-nums">{{ row.value }}</span>
+                  <button catButton plain type="button" (click)="session.capture(row.key)">Записати</button>
+                </li>
+              }
+            </ul>
+
+            <button catButton outline class="mt-4 w-full" type="button" (click)="session.measure()">Зняти покази приладів</button>
+            @if (readingRows().length > 0) {
+              <dl catDescriptionList class="mt-3">
+                @for (r of readingRows(); track r.key) {
+                  <dt catDescriptionTerm>{{ r.label }}</dt>
+                  <dd catDescriptionDetails class="tabular-nums">{{ r.value }}</dd>
+                }
+              </dl>
+            }
+
+            <hr catDivider soft class="my-6" />
+
+            <h2 catSubheading>Результат</h2>
+            @for (r of results(); track r.key) {
+              <div class="mt-3 flex items-baseline justify-between gap-3">
+                <span class="text-sm/6 text-zinc-500">{{ r.label }}</span>
+                <span catStrong class="text-sm/6 tabular-nums">{{ r.valueText }}</span>
+              </div>
+            }
+            <button catButton class="mt-4 w-full" type="button" [disabled]="results()[0]?.value === null" (click)="checkOpen.set(true)">
+              Перевірити
+            </button>
+
+            <hr catDivider soft class="my-6" />
+
+            <h2 catSubheading>Події</h2>
+            @if (session.events().length === 0) {
+              <p catText class="mt-2">Подій немає.</p>
+            } @else {
+              <ul class="mt-3 space-y-3">
+                @for (e of session.events(); track $index) {
+                  <li class="flex items-start gap-3">
+                    <span catBadge [color]="e.severity === 'danger' ? 'red' : e.severity === 'warning' ? 'amber' : 'zinc'">
+                      {{ formatTime(e.time) }}
+                    </span>
+                    <p catText>{{ e.message }}</p>
+                  </li>
+                }
+              </ul>
+            }
+          </aside>
+        </div>
       }
-    </div>
-  </details>
+
+      @case ('passport') {
+        <div class="min-h-0 flex-1 overflow-y-auto">
+          <div class="mx-auto grid max-w-6xl gap-6 p-6 md:grid-cols-2 xl:grid-cols-3">
+            @for (d of passport(); track d.id) {
+              @if (d.params.length > 0) {
+                <section class="rounded-xl bg-white p-6 shadow-xs ring-1 ring-zinc-950/5">
+                  <h2 catSubheading>{{ d.title }}</h2>
+                  <dl catDescriptionList class="mt-2">
+                    @for (p of d.params; track p.key) {
+                      <dt catDescriptionTerm>{{ p.label }}</dt>
+                      <dd catDescriptionDetails class="tabular-nums">{{ p.value }}</dd>
+                    }
+                  </dl>
+                </section>
+              }
+            }
+          </div>
+        </div>
+      }
+
+      @case ('about') {
+        <div class="min-h-0 flex-1 overflow-y-auto">
+          <article class="mx-auto max-w-3xl p-6 lg:p-10">
+            <h2 catHeading>{{ lab.title }}</h2>
+            @if (lab.description) {
+              <p catText class="mt-3">{{ lab.description }}</p>
+            }
+            @if (lab.procedure; as steps) {
+              <h3 catSubheading class="mt-8">Порядок виконання</h3>
+              <ol class="mt-3 list-decimal space-y-2 pl-5 text-sm/6 text-zinc-700">
+                @for (step of steps; track $index) {
+                  <li>{{ step }}</li>
+                }
+              </ol>
+            }
+            <button catButton class="mt-8" type="button" (click)="tab.set('bench')">До столу</button>
+          </article>
+        </div>
+      }
+    }
+  </div>
 
   <cat-dialog [(open)]="checkOpen" size="md">
     <h2 catDialogTitle>Перевірка результату</h2>
@@ -159,6 +189,9 @@
     </div>
   </cat-dialog>
 } @else {
-  <h1 catHeading>Роботу не знайдено</h1>
-  <p catText class="mt-2">Оберіть лабораторну роботу в меню.</p>
+  <div class="mx-auto max-w-xl p-10">
+    <h1 catHeading>Роботу не знайдено</h1>
+    <p catText class="mt-2">Поверніться до списку робіт.</p>
+    <a catButton class="mt-6" routerLink="/">Усі роботи</a>
+  </div>
 }

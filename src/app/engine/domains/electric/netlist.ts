@@ -1,7 +1,8 @@
 import { UnionFind } from '../../core/union-find';
 import type { AnyDevice } from '../../device/types';
 
-export type Wire = readonly [from: string, to: string];
+/** A wire joins two or more terminals: ['E.+', 'K1.b'] or ['AB.A', 'K1.a', 'En.+', 'Ex.+']. */
+export type Wire = readonly [string, string, ...string[]];
 
 export interface PortAddress {
   readonly deviceId: string;
@@ -47,12 +48,13 @@ export function buildNetlist(devices: ReadonlyMap<string, AnyDevice>, wires: rea
 
   const uf = new UnionFind(keys.length);
   const connected = new Set<string>();
-  for (const [from, to] of wires) {
-    const a = resolve(from);
-    const b = resolve(to);
-    if (a.domain !== b.domain) throw new Error(`Wire ${from} — ${to} connects different domains`);
-    uf.union(a.i, b.i);
-    connected.add(from).add(to);
+  for (const wire of wires) {
+    const ends = wire.map(resolve);
+    if (ends.some((e) => e.domain !== ends[0]!.domain)) {
+      throw new Error(`Wire ${wire.join(' — ')} connects different domains`);
+    }
+    for (const e of ends) uf.union(ends[0]!.i, e.i);
+    for (const address of wire) connected.add(address);
   }
 
   const netIds = new Map<number, number>();

@@ -1,5 +1,5 @@
 import '../../devices';
-import { decadeDigits, decadeKey } from '../../devices/electric/resistance-box';
+import { resistanceControls } from '../../devices/electric/resistance-box';
 import { LabRuntime, type Overrides } from '../../engine';
 import { emfCompensationLab } from './emf-compensation.lab';
 import { balancePosition, galvanometerCurrent, thevenin, type WorkingCircuit } from './theory';
@@ -22,7 +22,9 @@ function setup(k: 1 | 2, overrides: Overrides = {}, seed = 7) {
 }
 
 function setResistance(rt: LabRuntime, ohms: number): void {
-  decadeDigits(ohms, 7).forEach((d, i) => rt.setControl('Rd', decadeKey(i), d));
+  const { range, value } = resistanceControls(ohms);
+  rt.setControl('Rd', 'range', range);
+  rt.setControl('Rd', 'value', value);
 }
 
 /** Balance found by the solver alone (bisection on the sign of the current). */

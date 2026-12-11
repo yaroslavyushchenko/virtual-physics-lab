@@ -89,6 +89,26 @@ describe('Circuit assembly', () => {
     expect(() => new LabRuntime(lab, { seed: 1 })).toThrow(/Unknown device type/);
   });
 
+  it('one wire can join several terminals', () => {
+    const lab = defineLab({
+      ...base,
+      id: 't',
+      title: 't',
+      devices: {
+        E: { type: 'battery', params: { emf: 3, r: 0 } },
+        R1: { type: 'resistor', params: { R: 10 } },
+        R2: { type: 'resistor', params: { R: 10 } },
+      },
+      wires: [
+        ['E.+', 'R1.a', 'R2.a'],
+        ['E.-', 'R1.b', 'R2.b'],
+      ],
+    });
+    const rt = new LabRuntime(lab, { seed: 1, noise: false });
+    expect(rt.netlist.warnings).toHaveLength(0);
+    expect(rt.compute().devices['E']!.readings['current']).toBeCloseTo(0.6, 12);
+  });
+
   it('unconnected ports become warnings', () => {
     const lab = defineLab({ ...base, id: 't', title: 't', devices: { R: { type: 'resistor' } }, wires: [] });
     expect(new LabRuntime(lab, { seed: 1 }).netlist.warnings).toHaveLength(2);

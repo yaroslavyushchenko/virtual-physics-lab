@@ -1,24 +1,23 @@
-import { Component, computed, inject, input } from '@angular/core';
-import { decadeKey } from '../../devices/electric/resistance-box';
+import { Component, computed, ElementRef, inject, input, signal } from '@angular/core';
+import { RESISTANCE_RANGES } from '../../devices/electric/resistance-box';
 import type { DeviceSnapshot, Unit } from '../../engine';
 import { LabSession } from '../bench/lab-session';
 import { formatValue } from '../format';
 import { LabPlate } from './shared/plate';
+import { toLocal } from './shared/svg-pointer';
 import { LabTerminal } from './shared/terminal';
 import type { InstrumentView } from './view-registry';
 
 const W = 420;
-const H = 160;
-const PITCH = 54;
-const FIRST_X = 48;
-const KNOB_Y = 92;
-const KNOB_R = 19;
-const LABELS = ['×1', '×10', '×100', '×1к', '×10к', '×100к', '×1М'];
+const H = 170;
+const PILL_X = 22;
+const PILL_PITCH = 54;
+const TRACK_X0 = 40;
+const TRACK_X1 = 380;
+const TRACK_Y = 116;
+const SCALE_MAX = 10;
 
-/** Digit position d on a knob dial: 0…9 spread over 270°. */
-const digitAngle = (d: number) => -135 + d * 30;
-
-/** One knob per decade, highest on the left. Click the upper half (or scroll up) to increase. */
+/** Range switch (unit with a grey multiplier) plus one 0…10 slider; R = slider × range. */
 @Component({
   selector: 'svg[labResistanceBox]',
   imports: [LabTerminal, LabPlate],
@@ -27,46 +26,68 @@ const digitAngle = (d: number) => -135 + d * 30;
     <svg:rect x="5" y="24" [attr.width]="W" [attr.height]="H - 14" rx="9" fill="#000" opacity="0.22" />
     <svg:rect x="0" y="18" [attr.width]="W" [attr.height]="H - 18" rx="8" fill="url(#lab-wood)" />
     <svg:rect x="0" y="18" [attr.width]="W" [attr.height]="H - 18" rx="8" fill="url(#lab-grain)" />
-    <svg:rect x="10" y="40" [attr.width]="W - 20" [attr.height]="H - 52" rx="6" fill="url(#lab-bakelite)" />
+    <svg:rect x="10" y="44" [attr.width]="W - 20" [attr.height]="H - 54" rx="6" fill="url(#lab-bakelite)" />
 
-    @for (k of knobs(); track k.key) {
+    @for (r of ranges; track r.value; let i = $index) {
       <svg:g
         class="cursor-pointer outline-none"
-        role="spinbutton"
+        role="radio"
         tabindex="0"
-        [attr.aria-label]="'Декада ' + k.label"
-        [attr.aria-valuenow]="k.digit"
-        aria-valuemin="0"
-        aria-valuemax="9"
-        (click)="onClick($event, k.key, k.digit)"
-        (wheel)="onWheel($event, k.key, k.digit)"
-        (keydown)="onKey($event, k.key, k.digit)"
+        [attr.aria-checked]="range() === r.value"
+        [attr.aria-label]="r.factor + ' ' + r.unit"
+        (click)="setRange(r.value)"
+        (keydown.enter)="setRange(r.value)"
       >
-        <svg:circle [attr.cx]="k.x" [attr.cy]="KNOB_Y" [attr.r]="KNOB_R + 8" fill="#1a1714" />
-        @for (t of k.ticks; track t.d) {
-          <svg:text [attr.x]="t.x" [attr.y]="t.y + 3" text-anchor="middle" font-size="7" [attr.fill]="t.d === k.digit ? '#fde68a' : '#a8a29e'">
-            {{ t.d }}
-          </svg:text>
-        }
-        <svg:circle [attr.cx]="k.x" [attr.cy]="KNOB_Y + 2" [attr.r]="KNOB_R - 4" fill="#000" opacity="0.35" />
-        <svg:g
-          [style.transform]="'rotate(' + k.angle + 'deg)'"
-          [style.transform-origin]="k.x + 'px ' + KNOB_Y + 'px'"
-          style="transform-box: view-box; transition: transform 120ms ease-out"
-        >
-          <svg:circle [attr.cx]="k.x" [attr.cy]="KNOB_Y" [attr.r]="KNOB_R - 5" fill="url(#lab-knob)" stroke="#0c0a09" />
-          <svg:line [attr.x1]="k.x" [attr.y1]="KNOB_Y - KNOB_R + 7" [attr.x2]="k.x" [attr.y2]="KNOB_Y - 3" stroke="#fafaf9" stroke-width="2" stroke-linecap="round" />
-        </svg:g>
-        <svg:text [attr.x]="k.x" [attr.y]="KNOB_Y + KNOB_R + 21" text-anchor="middle" font-size="10" fill="#e7e5e4">{{ k.label }}</svg:text>
+        <svg:rect
+          [attr.x]="PILL_X + i * PILL_PITCH"
+          y="54"
+          width="50"
+          height="28"
+          rx="5"
+          [attr.fill]="range() === r.value ? '#57534e' : '#292524'"
+          [attr.stroke]="range() === r.value ? '#fde68a' : '#0c0a09'"
+          stroke-width="1"
+        />
+        <svg:text [attr.x]="PILL_X + i * PILL_PITCH + 25" y="72" text-anchor="middle">
+          <svg:tspan font-size="11" font-weight="600" [attr.fill]="range() === r.value ? '#fde68a' : '#e7e5e4'">{{ r.unit }}</svg:tspan>
+          <svg:tspan font-size="9" dx="3" fill="#a8a29e">{{ r.factor }}</svg:tspan>
+        </svg:text>
       </svg:g>
     }
 
-    <svg:rect [attr.x]="W - 150" y="46" width="132" height="20" rx="3" fill="#0f0d0b" />
-    <svg:text [attr.x]="W - 26" y="61" text-anchor="end" font-size="12" fill="#86efac" font-family="ui-monospace, monospace">
+    <svg:line [attr.x1]="TRACK_X0" [attr.y1]="TRACK_Y" [attr.x2]="TRACK_X1" [attr.y2]="TRACK_Y" stroke="#0c0a09" stroke-width="7" stroke-linecap="round" />
+    <svg:line [attr.x1]="TRACK_X0" [attr.y1]="TRACK_Y" [attr.x2]="thumbX()" [attr.y2]="TRACK_Y" stroke="#86efac" stroke-opacity="0.55" stroke-width="3" stroke-linecap="round" />
+    @for (t of ticks; track t.v) {
+      <svg:line [attr.x1]="t.x" [attr.y1]="TRACK_Y + 9" [attr.x2]="t.x" [attr.y2]="TRACK_Y + (t.label ? 15 : 12)" stroke="#a8a29e" stroke-width="0.8" />
+      @if (t.label) {
+        <svg:text [attr.x]="t.x" [attr.y]="TRACK_Y + 26" text-anchor="middle" font-size="9" fill="#a8a29e">{{ t.v }}</svg:text>
+      }
+    }
+
+    <svg:g
+      class="cursor-ew-resize outline-none"
+      role="slider"
+      tabindex="0"
+      [attr.aria-label]="'Додатковий опір ' + device().label"
+      [attr.aria-valuetext]="reading()"
+      (pointerdown)="startDrag($event)"
+      (pointermove)="drag($event)"
+      (pointerup)="endDrag($event)"
+      (pointercancel)="endDrag($event)"
+      (wheel)="onWheel($event)"
+      (keydown)="onKey($event)"
+    >
+      <svg:rect [attr.x]="TRACK_X0 - 12" [attr.y]="TRACK_Y - 16" [attr.width]="TRACK_X1 - TRACK_X0 + 24" height="32" fill="transparent" />
+      <svg:rect [attr.x]="thumbX() - 7" [attr.y]="TRACK_Y - 12" width="14" height="24" rx="3" fill="url(#lab-metal)" stroke="#44403c" stroke-width="0.8" />
+      <svg:line [attr.x1]="thumbX()" [attr.y1]="TRACK_Y - 7" [attr.x2]="thumbX()" [attr.y2]="TRACK_Y + 7" stroke="#44403c" stroke-width="1" />
+    </svg:g>
+
+    <svg:rect x="236" y="22" width="132" height="18" rx="3" fill="#0f0d0b" />
+    <svg:text x="360" y="35" text-anchor="end" font-size="11" fill="#86efac" font-family="ui-monospace, monospace">
       {{ reading() }}
     </svg:text>
 
-    <svg:g labPlate [x]="W / 2 - 30" [y]="-6" [width]="60" [text]="device().label" />
+    <svg:g labPlate [x]="150" [y]="-6" [width]="60" [text]="device().label" />
     <svg:g labTerminal [x]="26" [y]="20" />
     <svg:g labTerminal [x]="W - 26" [y]="20" />
   `,
@@ -74,58 +95,65 @@ const digitAngle = (d: number) => -135 + d * 30;
 export class ResistanceBoxView {
   readonly device = input.required<DeviceSnapshot>();
   private readonly session = inject(LabSession);
+  private readonly host: SVGSVGElement = inject(ElementRef).nativeElement;
+  private readonly dragging = signal(false);
 
   protected readonly W = W;
   protected readonly H = H;
-  protected readonly KNOB_Y = KNOB_Y;
-  protected readonly KNOB_R = KNOB_R;
+  protected readonly PILL_X = PILL_X;
+  protected readonly PILL_PITCH = PILL_PITCH;
+  protected readonly TRACK_X0 = TRACK_X0;
+  protected readonly TRACK_X1 = TRACK_X1;
+  protected readonly TRACK_Y = TRACK_Y;
+  protected readonly ranges = RESISTANCE_RANGES;
+  protected readonly ticks = Array.from({ length: 21 }, (_, i) => ({
+    v: i / 2,
+    x: TRACK_X0 + (i / 20) * (TRACK_X1 - TRACK_X0),
+    label: i % 2 === 0,
+  }));
 
-  private readonly decades = computed(() => this.device().params['decades'] ?? 7);
-  private readonly digitsKey = computed(() =>
-    Array.from({ length: this.decades() }, (_, i) => this.device().controls[decadeKey(i)] ?? 0).join(','),
-  );
-
-  protected readonly knobs = computed(() => {
-    const digits = this.digitsKey().split(',').map(Number);
-    const n = digits.length;
-    return digits
-      .map((digit, i) => {
-        const x = FIRST_X + (n - 1 - i) * PITCH;
-        const ticks = Array.from({ length: 10 }, (_, d) => {
-          const a = (digitAngle(d) * Math.PI) / 180;
-          return { d, x: x + (KNOB_R + 3) * Math.sin(a), y: KNOB_Y - (KNOB_R + 3) * Math.cos(a) };
-        });
-        return { key: decadeKey(i), label: LABELS[i] ?? '', digit, x, angle: digitAngle(digit), ticks };
-      })
-      .reverse();
-  });
+  protected readonly range = computed(() => this.device().controls['range'] ?? 1);
+  private readonly value = computed(() => this.device().controls['value'] ?? 0);
+  protected readonly thumbX = computed(() => TRACK_X0 + (this.value() / SCALE_MAX) * (TRACK_X1 - TRACK_X0));
 
   protected readonly reading = computed(() => {
     const R = this.device().readings['R'] ?? 0;
     const unit: Unit = R >= 1e6 ? 'MOhm' : R >= 1e3 ? 'kOhm' : 'Ohm';
-    return formatValue(R, unit);
+    return `R = ${formatValue(R, unit)}`;
   });
 
-  protected onClick(e: MouseEvent, key: string, digit: number): void {
-    const target = e.currentTarget as SVGGraphicsElement;
-    const box = target.getBoundingClientRect();
-    this.set(key, digit + (e.clientY < box.top + box.height * 0.45 ? 1 : -1));
+  protected setRange(value: number): void {
+    this.session.setControl(this.device().id, 'range', value);
   }
 
-  protected onWheel(e: WheelEvent, key: string, digit: number): void {
+  protected startDrag(e: PointerEvent): void {
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    this.dragging.set(true);
+    this.drag(e);
+  }
+
+  protected drag(e: PointerEvent): void {
+    if (!this.dragging()) return;
+    const x = toLocal(this.host, e).x;
+    const value = Math.round(((x - TRACK_X0) / (TRACK_X1 - TRACK_X0)) * SCALE_MAX * 100) / 100;
+    this.session.setControl(this.device().id, 'value', value);
+  }
+
+  protected endDrag(e: PointerEvent): void {
+    (e.currentTarget as Element).releasePointerCapture(e.pointerId);
+    this.dragging.set(false);
+  }
+
+  protected onWheel(e: WheelEvent): void {
     e.preventDefault();
-    this.set(key, digit + (e.deltaY < 0 ? 1 : -1));
+    this.session.nudge(this.device().id, 'value', e.deltaY < 0 ? 1 : -1, 'fine');
   }
 
-  protected onKey(e: KeyboardEvent, key: string, digit: number): void {
-    const step = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -1 : 0;
-    if (!step) return;
+  protected onKey(e: KeyboardEvent): void {
+    const dir = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
+    if (!dir) return;
     e.preventDefault();
-    this.set(key, digit + step);
-  }
-
-  private set(key: string, digit: number): void {
-    this.session.setControl(this.device().id, key, Math.max(0, Math.min(9, digit)));
+    this.session.nudge(this.device().id, 'value', dir, e.shiftKey ? 'coarse' : 'fine');
   }
 }
 

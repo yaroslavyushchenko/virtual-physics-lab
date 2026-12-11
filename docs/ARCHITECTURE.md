@@ -18,8 +18,10 @@ src/app/
   ui/
     catalyst/        Catalyst (Tailwind Plus) components ported to Angular — app-only, see its README
     instruments/     one SVG view per device type + view registry
-    bench/           generic bench (layout, hanging wires) and LabSession (signals + rAF loop)
-    lab-page/        page of a lab: controls, bench, journal, result, events, passport data
+    bench/           generic bench (layout, flexible wires) and LabSession (signals + rAF loop)
+    home-page/       list of labs
+    lab-page/        full-screen lab: tabs (bench / instrument passport / description), side panel with
+                     journal, result, events; the variant number lives in the URL (?variant=123)
 ```
 
 ## Device
@@ -46,8 +48,11 @@ so the solver stays exact and open branches carry no current.
 
 ## Connections
 
-- **Wires** (`domain: 'electric'`): undirected, `['E.+', 'K1.b']`. Validated on assembly: unknown
-  device/port, domain mismatch; unconnected ports become warnings.
+- **Wires** (`domain: 'electric'`): undirected; one wire may join several terminals,
+  `['E.+', 'K1.b']` or `['AB.A', 'K1.a', 'En.+', 'Ex.+']`. Validated on assembly: unknown
+  device/port, domain mismatch; unconnected ports become warnings. On the bench a multi-terminal wire is
+  chained along its shortest spanning tree; wires are drawn beneath instruments, each in its own colour,
+  leaving a terminal in the direction its view declares (`dir`).
 - **Links**: directed signals `['Pendulum.angle', 'Gate.input']`, delivered with a one-step delay.
 
 A new physical domain is a new folder in `engine/domains` with its own solver.

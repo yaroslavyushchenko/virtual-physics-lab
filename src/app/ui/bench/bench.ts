@@ -6,22 +6,23 @@ import { LabDefs } from '../instruments/shared/defs';
 import { findView, type Direction, type TerminalAnchor } from '../instruments/view-registry';
 import { LabSession } from './lab-session';
 
-const WIRE_COLORS = ['#dc2626', '#1f2937', '#2563eb', '#ca8a04', '#16a34a', '#9333ea', '#0891b2'];
+const WIRE_COLORS = ['#dc2626', '#2563eb', '#eab308', '#16a34a', '#9333ea', '#0891b2', '#ea580c', '#db2777', '#1f2937'];
 const UNIT: Record<Direction, readonly [number, number]> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 
 /**
  * Lab bench: places instruments from the lab layout and draws flexible wires between terminals.
- * Wires are drawn beneath the instruments so they never cover dials, knobs or labels.
+ * Wires are drawn beneath the instruments so they never cover dials, knobs or labels; a wire with
+ * several terminals is chained along its shortest spanning tree, and every wire has its own colour.
  */
 @Component({
   selector: 'lab-bench',
   imports: [NgComponentOutlet, LabDefs],
-  host: { class: 'block' },
+  host: { class: 'block overflow-hidden rounded-xl bg-[#2f4a3f] shadow-inner ring-1 ring-zinc-950/10' },
   template: `
     @if (size(); as s) {
       <svg
         [attr.viewBox]="'0 0 ' + s.w + ' ' + s.h"
-        class="block h-auto w-full touch-none rounded-xl shadow-inner ring-1 ring-zinc-950/10 select-none"
+        class="block size-full touch-none select-none"
         role="img"
         [attr.aria-label]="'Лабораторний стіл: ' + session.lab()?.title"
       >
@@ -65,26 +66,6 @@ export class LabBench {
     });
   });
 
-  /** Wires of one net share a colour. */
-  private readonly netColors = computed(() => {
-    const lab = this.session.lab();
-    const parent = new Map<string, string>();
-    const find = (k: string): string => {
-      const p = parent.get(k) ?? k;
-      if (p === k) return k;
-      const root = find(p);
-      parent.set(k, root);
-      return root;
-    };
-    for (const [a, b] of lab?.wires ?? []) parent.set(find(a), find(b));
-    const colors = new Map<string, string>();
-    return (address: string): string => {
-      const net = find(address);
-      if (!colors.has(net)) colors.set(net, WIRE_COLORS[colors.size % WIRE_COLORS.length]!);
-      return colors.get(net)!;
-    };
-  });
-
   protected readonly wires = computed(() => {
     const lab = this.session.lab();
     if (!lab) return [];
@@ -95,26 +76,73 @@ export class LabBench {
       const t = item?.view.terminals(item.device)[portId];
       return item && t ? { x: item.x + t.x, y: item.y + t.y, dir: t.dir } : null;
     };
-    const color = this.netColors();
-    return lab.wires.flatMap(([from, to]) => {
-      const a = anchor(from);
-      const b = anchor(to);
-      return a && b ? [{ key: `${from}|${to}`, d: flexibleWire(a, b), color: color(from) }] : [];
+
+    const segments: { key: string; color: string; from: string; to: string; a: TerminalAnchor; b: TerminalAnchor }[] = [];
+    lab.wires.forEach((wire, index) => {
+      const ends = wire.flatMap((address) => {
+        const a = anchor(address);
+        return a ? [{ address, a }] : [];
+      });
+      const color = WIRE_COLORS[index % WIRE_COLORS.length]!;
+      for (const [i, j] of spanningTree(ends.map((e) => e.a))) {
+        const p = ends[i]!;
+        const q = ends[j]!;
+        segments.push({ key: `${p.address}|${q.address}`, color, from: p.address, to: q.address, a: p.a, b: q.a });
+      }
     });
+
+    // Several segments on one terminal fan out at different distances instead of overlapping.
+    const seen = new Map<string, number>();
+    const fan = (address: string): number => {
+      const n = seen.get(address) ?? 0;
+      seen.set(address, n + 1);
+      return n;
+    };
+    return segments.map((s) => ({
+      key: s.key,
+      color: s.color,
+      d: flexibleWire(s.a, s.b, fan(s.from), fan(s.to)),
+    }));
   });
+}
+
+/** Minimum spanning tree (Prim) over the terminals of one wire: the wire is chained along it. */
+function spanningTree(points: readonly TerminalAnchor[]): [number, number][] {
+  if (points.length < 2) return [];
+  const inTree = new Set([0]);
+  const edges: [number, number][] = [];
+  while (inTree.size < points.length) {
+    let best: [number, number] | null = null;
+    let bestDist = Infinity;
+    for (const i of inTree) {
+      for (let j = 0; j < points.length; j++) {
+        if (inTree.has(j)) continue;
+        const d = Math.hypot(points[i]!.x - points[j]!.x, points[i]!.y - points[j]!.y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = [i, j];
+        }
+      }
+    }
+    edges.push(best!);
+    inTree.add(best![1]);
+  }
+  return edges;
 }
 
 /**
  * A flexible wire: it leaves each terminal along the terminal's direction,
  * then hangs a little under gravity between the two ends.
  */
-function flexibleWire(a: TerminalAnchor, b: TerminalAnchor): string {
+function flexibleWire(a: TerminalAnchor, b: TerminalAnchor, fanA = 0, fanB = 0): string {
   const dist = Math.hypot(b.x - a.x, b.y - a.y);
   const reach = Math.min(160, Math.max(45, dist * 0.35));
   const sag = Math.min(60, dist * 0.08);
   const [ax, ay] = UNIT[a.dir];
   const [bx, by] = UNIT[b.dir];
-  const c1 = { x: a.x + ax * reach, y: a.y + ay * reach + sag };
-  const c2 = { x: b.x + bx * reach, y: b.y + by * reach + sag };
+  const ra = reach * (1 + 0.45 * fanA);
+  const rb = reach * (1 + 0.45 * fanB);
+  const c1 = { x: a.x + ax * ra, y: a.y + ay * ra + sag };
+  const c2 = { x: b.x + bx * rb, y: b.y + by * rb + sag };
   return `M ${a.x} ${a.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${b.x} ${b.y}`;
 }

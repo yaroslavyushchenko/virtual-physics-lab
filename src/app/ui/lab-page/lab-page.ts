@@ -1,4 +1,5 @@
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
 import { getDevice, type Unit } from '../../engine';
 import { findLab } from '../../labs/lab-registry';
 import { LabBench } from '../bench/bench';
@@ -8,20 +9,23 @@ import { CatButton } from '../catalyst/button';
 import { CatDescriptionDetails, CatDescriptionList, CatDescriptionTerm } from '../catalyst/description-list';
 import { CatDialog, CatDialogActions, CatDialogBody, CatDialogDescription, CatDialogTitle } from '../catalyst/dialog';
 import { CatDivider } from '../catalyst/divider';
-import { CatField, CatLabel } from '../catalyst/fieldset';
 import { CatHeading, CatSubheading } from '../catalyst/heading';
+import { CatNavbar, CatNavbarDivider, CatNavbarItem, CatNavbarSection, CatNavbarSpacer } from '../catalyst/navbar';
 import { CatInput, CatInputControl } from '../catalyst/input';
-import { CatSwitch, CatSwitchField } from '../catalyst/switch';
-import { CatTable, CatTd, CatTh, CatThead } from '../catalyst/table';
+import { CatSwitch } from '../catalyst/switch';
 import { CatStrong, CatText } from '../catalyst/text';
 import { formatValue } from '../format';
 
 const MAX_SEED = 1_000_000;
 
+type Tab = 'bench' | 'passport' | 'about';
+
 @Component({
   selector: 'lab-page',
   providers: [LabSession],
+  host: { class: 'block' },
   imports: [
+    RouterLink,
     LabBench,
     CatBadge,
     CatButton,
@@ -34,28 +38,35 @@ const MAX_SEED = 1_000_000;
     CatDialogDescription,
     CatDialogTitle,
     CatDivider,
-    CatField,
     CatHeading,
     CatInput,
     CatInputControl,
-    CatLabel,
+    CatNavbar,
+    CatNavbarDivider,
+    CatNavbarItem,
+    CatNavbarSection,
+    CatNavbarSpacer,
     CatStrong,
     CatSubheading,
     CatSwitch,
-    CatSwitchField,
-    CatTable,
-    CatTd,
     CatText,
-    CatTh,
-    CatThead,
   ],
   templateUrl: './lab-page.html',
 })
 export class LabPage {
   readonly id = input.required<string>();
+  /** Variant number from the URL (?variant=123), so a reload or a shared link keeps it. */
+  readonly variant = input<string>();
 
   protected readonly session = inject(LabSession);
+  private readonly router = inject(Router);
   protected readonly lab = computed(() => findLab(this.id()) ?? null);
+  protected readonly tabs: readonly { id: Tab; label: string }[] = [
+    { id: 'bench', label: 'Стіл' },
+    { id: 'passport', label: 'Паспорт приладів' },
+    { id: 'about', label: 'Опис' },
+  ];
+  protected readonly tab = signal<Tab>('bench');
   protected readonly showHints = signal(false);
   protected readonly checkOpen = signal(false);
 
@@ -104,7 +115,7 @@ export class LabPage {
       const def = getDevice(d.type);
       return {
         id: d.id,
-        title: `${d.label} — ${def.title.toLowerCase()}`,
+        title: `${d.label} — ${def.title}`,
         params: Object.entries(d.params).map(([key, value]) => ({
           key,
           label: def.params[key]!.label,
@@ -117,19 +128,27 @@ export class LabPage {
   constructor() {
     effect(() => {
       const lab = this.lab();
-      if (lab) untracked(() => this.session.start(lab, randomSeed()));
+      const seed = Number.parseInt(this.variant() ?? '', 10);
+      if (!lab) return;
+      if (!Number.isFinite(seed)) {
+        untracked(() => this.goToVariant(randomSeed()));
+        return;
+      }
+      untracked(() => this.session.start(lab, seed));
     });
   }
 
   protected newVariant(): void {
-    const lab = this.lab();
-    if (lab) this.session.start(lab, randomSeed());
+    this.goToVariant(randomSeed());
   }
 
   protected openVariant(value: string): void {
-    const lab = this.lab();
     const seed = Number.parseInt(value, 10);
-    if (lab && Number.isFinite(seed)) this.session.start(lab, seed);
+    if (Number.isFinite(seed)) this.goToVariant(seed);
+  }
+
+  private goToVariant(seed: number): void {
+    void this.router.navigate([], { queryParams: { variant: seed }, replaceUrl: true });
   }
 
   protected formatTime(seconds: number): string {
