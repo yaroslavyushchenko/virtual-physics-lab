@@ -1,6 +1,6 @@
 /**
  * Textbook formulas for the compensation method (SI). The engine solves the circuit itself;
- * these are used for hints and to cross-check the solver in tests.
+ * these are used to cross-check the solver in tests.
  */
 
 /** Working circuit: source E with internal resistance r0 across rheochord AB (length L, resistance R). */

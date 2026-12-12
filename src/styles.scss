@@ -1,3 +1,5 @@
+/* dark: variants follow the system theme (Tailwind's default prefers-color-scheme). */
 html {
+  color-scheme: light dark;
   -webkit-font-smoothing: antialiased;
 }

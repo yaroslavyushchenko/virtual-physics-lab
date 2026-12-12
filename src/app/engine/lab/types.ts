@@ -1,15 +1,19 @@
 import type { Unit } from '../core/units';
 import type { Values } from '../device/types';
 import type { Wire } from '../domains/electric/netlist';
+import type { Mount } from '../domains/mount/mounts';
+import type { Tube } from '../domains/pneumatic/tubes';
+import type { Cable } from '../domains/signal/cables';
 
-/** Random parameter, in the unit of the device parameter. */
+/** Random parameter, in the unit of the device parameter; with `step` it is rounded to that grid, as a passport would print it. */
 export interface Distribution {
   readonly kind: 'uniform';
   readonly min: number;
   readonly max: number;
+  readonly step?: number;
 }
 
-export const uniform = (min: number, max: number): Distribution => ({ kind: 'uniform', min, max });
+export const uniform = (min: number, max: number, step?: number): Distribution => ({ kind: 'uniform', min, max, step });
 
 export type ParamValue = number | Distribution;
 
@@ -44,8 +48,11 @@ export interface TrialsSpec {
 export interface AnswerSpec<J extends string> {
   readonly label: string;
   readonly unit: Unit;
-  /** Called with the mean of each journal series. */
-  readonly formula: (journal: Values<J>, p: ParamReader) => number;
+  /**
+   * Called with the mean of each journal series. Leave it out when the result does not follow from
+   * the means (a graph, a fit through the rows).
+   */
+  readonly formula?: (journal: Values<J>, p: ParamReader) => number;
   readonly expected?: (p: ParamReader) => number;
 }
 
@@ -55,21 +62,30 @@ export interface Placement {
 }
 
 /** Directed signal link: 'source.reading' → 'target.input'. */
-export type Link = readonly [from: string, to: string];
 
 export interface LabDefinition<J extends string = string, A extends string = string> {
   readonly id: string;
   readonly title: string;
   /** Subject area shown on the lab card, e.g. 'Електрика'. */
   readonly topic?: string;
+  /** The lab's number in the course, e.g. '2.2' or 'Т7'. */
+  readonly number?: string;
+  /** Photo of the real setup for the lab card, a path under the app's public files. */
+  readonly photo?: string;
   readonly description?: string;
-  /** Step-by-step procedure shown on the description tab. */
-  readonly procedure?: readonly string[];
+  /** Steps shown on the description tab. A step given as a list is the action followed by its notes. */
+  readonly procedure?: readonly (string | readonly string[])[];
   readonly devices: Readonly<Record<string, DeviceEntry>>;
   readonly wires: readonly Wire[];
-  readonly links?: readonly Link[];
+  readonly tubes?: readonly Tube[];
+  readonly cables?: readonly Cable[];
+  readonly mounts?: readonly Mount[];
   readonly constraints?: readonly ((p: ParamReader) => boolean)[];
   readonly journal: Readonly<Record<J, JournalEntrySpec>>;
+  /** One line above the journal: what to write into it. */
+  readonly journalNote?: string;
+  /** What the errors switch turns on in this lab, shown as its tooltip. */
+  readonly errorsNote?: string;
   /** How many times each journal quantity is measured. Default: one row. */
   readonly trials?: TrialsSpec;
   readonly answer: Readonly<Record<A, AnswerSpec<J>>>;

@@ -8,8 +8,8 @@ import { defineDevice } from '../../engine';
  */
 export const standardCell = defineDevice({
   type: 'standard-cell',
-  title: 'Нормальний елемент',
-  ports: { '+': { domain: 'electric' }, '-': { domain: 'electric' } },
+  title: 'Нормальний елемент Вестона',
+  ports: { '+': { domain: 'electric', polarity: 'positive' }, '-': { domain: 'electric', polarity: 'negative' } },
   params: {
     emf: { label: 'ЕРС', unit: 'V', default: 1.0183, min: 0 },
     r: { label: 'Внутрішній опір', unit: 'Ohm', default: 3, min: 0 },
@@ -35,8 +35,7 @@ export const standardCell = defineDevice({
     r.setParam('emf', p.emf + p.drift);
     r.emit(
       'standardCellDamaged',
-      'Через нормальний елемент пройшов надто великий струм, і його ЕРС змінилася. ' +
-        'Шукайте компенсацію з додатковим опором на максимумі й зменшуйте його лише поблизу нуля.',
+      'Струм перевищив допустимий, і ЕРС елемента змінилася.',
       'danger',
     );
   },

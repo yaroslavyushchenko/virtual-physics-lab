@@ -25,6 +25,11 @@ const FACTORS = {
   'm/s2': 1,
   kg: 1,
   g: 1e-3,
+  Pa: 1,
+  kPa: 1e3,
+  K: 1,
+  L: 1e-3,
+  'kg/m3': 1,
 } as const;
 
 export type Unit = keyof typeof FACTORS;

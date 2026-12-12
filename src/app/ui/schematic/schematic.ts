@@ -64,14 +64,14 @@ interface PlacedSymbol {
   imports: [LabSymbol, CatSwitch],
   host: { class: 'relative block' },
   template: `
-    <div class="absolute top-4 right-4 flex items-center gap-2">
+    <div class="absolute top-4 right-4 flex items-center gap-2" title="Показувати положення ключів, перемикача й повзунка такими, як вони стоять на столі">
       <button catSwitch color="emerald" aria-label="Синхронізувати зі столом" [(checked)]="live"></button>
-      <span class="text-sm/6 text-zinc-950">Синхронізувати зі столом</span>
+      <span class="text-sm/6 text-zinc-950 dark:text-white">Синхронізувати зі столом</span>
     </div>
     @if (diagram(); as d) {
       <svg
         [attr.viewBox]="d.box.x + ' ' + d.box.y + ' ' + d.box.w + ' ' + d.box.h"
-        class="mx-auto block size-full max-h-full text-zinc-900"
+        class="mx-auto block size-full max-h-full text-zinc-900 dark:text-zinc-100"
         role="img"
         [attr.aria-label]="'Електрична схема: ' + session.lab()?.title"
       >

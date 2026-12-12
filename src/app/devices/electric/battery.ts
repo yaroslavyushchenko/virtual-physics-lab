@@ -7,8 +7,8 @@ import { defineDevice } from '../../engine';
  */
 export const battery = defineDevice({
   type: 'battery',
-  title: 'Джерело ЕРС',
-  ports: { '+': { domain: 'electric' }, '-': { domain: 'electric' } },
+  title: 'Гальванічний елемент',
+  ports: { '+': { domain: 'electric', polarity: 'positive' }, '-': { domain: 'electric', polarity: 'negative' } },
   params: {
     emf: { label: 'ЕРС', unit: 'V', default: 1.5, min: 0 },
     r: { label: 'Внутрішній опір', unit: 'Ohm', default: 0.5, min: 0 },

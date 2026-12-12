@@ -5,20 +5,20 @@ import '../instruments';
 import { LabDefs } from '../instruments/shared/defs';
 import { findView, type Direction, type TerminalAnchor } from '../instruments/view-registry';
 import { LabSession } from './lab-session';
+import { wireColors } from './wire-colors';
 
 
-const WIRE_COLORS = ['#dc2626', '#2563eb', '#eab308', '#16a34a', '#9333ea', '#0891b2', '#ea580c', '#db2777', '#1f2937'];
 const UNIT: Record<Direction, readonly [number, number]> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 
 /**
  * Lab bench: places instruments from the lab layout and draws flexible wires between terminals.
  * Wires are drawn beneath the instruments so they never cover dials, knobs or labels; a wire with
- * several terminals is chained along its shortest spanning tree, and every wire has its own colour.
+ * several terminals is chained along its shortest spanning tree, coloured by its node (see wireColors).
  */
 @Component({
   selector: 'lab-bench',
   imports: [NgComponentOutlet, LabDefs],
-  host: { class: 'block overflow-hidden bg-[#2f4a3f]' },
+  host: { class: 'block overflow-hidden bg-[#2f4a3f] select-none [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]' },
   template: `
     @if (size(); as s) {
       <svg
@@ -31,6 +31,16 @@ const UNIT: Record<Direction, readonly [number, number]> = { up: [0, -1], down: 
         <rect [attr.x]="-s.w" [attr.y]="-s.h" [attr.width]="3 * s.w" [attr.height]="3 * s.h" fill="url(#lab-bench-texture)" />
 
         <g pointer-events="none">
+          @for (t of tubes(); track t.key) {
+            <path [attr.d]="t.d" transform="translate(3 5)" fill="none" stroke="#000" stroke-opacity="0.22" stroke-width="10" stroke-linecap="round" />
+            <path [attr.d]="t.d" fill="none" stroke="#7c2d12" stroke-width="9" stroke-linecap="round" />
+            <path [attr.d]="t.d" fill="none" stroke="#fff" stroke-opacity="0.18" stroke-width="2" stroke-linecap="round" />
+          }
+          @for (c of cables(); track c.key) {
+            <path [attr.d]="c.d" transform="translate(3 5)" fill="none" stroke="#000" stroke-opacity="0.22" stroke-width="5" stroke-linecap="round" />
+            <path [attr.d]="c.d" fill="none" stroke="#1c1917" stroke-width="4" stroke-linecap="round" />
+            <path [attr.d]="c.d" fill="none" stroke="#fff" stroke-opacity="0.15" stroke-width="1" stroke-linecap="round" />
+          }
           @for (w of wires(); track w.key) {
             <path [attr.d]="w.d" transform="translate(3 5)" fill="none" stroke="#000" stroke-opacity="0.22" stroke-width="6" stroke-linecap="round" />
             <path [attr.d]="w.d" fill="none" [attr.stroke]="w.color" stroke-width="4.5" stroke-linecap="round" />
@@ -59,32 +69,66 @@ export class LabBench {
     const lab = this.session.lab();
     const snap = this.session.snapshot();
     if (!lab || !snap) return [];
+    const at = new Map(Object.entries(lab.layout ?? {}).map(([id, p]) => [id, { x: p.x, y: p.y }]));
+    // A device clamped on a mounting point sits where the mount puts it, not where the layout does.
+    for (const [own, host] of lab.mounts ?? []) {
+      const a = parseAddress(own);
+      const b = parseAddress(host);
+      const hostAt = at.get(b.deviceId);
+      const hostDevice = snap.devices[b.deviceId];
+      const device = snap.devices[a.deviceId];
+      const hostPoint = hostDevice && findView(hostDevice.type)?.terminals(hostDevice)[b.portId];
+      const ownPoint = device && findView(device.type)?.terminals(device)[a.portId];
+      if (hostAt && hostPoint && ownPoint) at.set(a.deviceId, { x: hostAt.x + hostPoint.x - ownPoint.x, y: hostAt.y + hostPoint.y - ownPoint.y });
+    }
     return Object.values(snap.devices).flatMap((device) => {
       const view = findView(device.type);
-      const at = lab.layout?.[device.id];
-      if (!view || !at) return [];
-      return [{ id: device.id, x: at.x, y: at.y, component: view.component, device, view }];
+      const p = at.get(device.id);
+      if (!view || !p) return [];
+      return [{ id: device.id, x: p.x, y: p.y, component: view.component, device, view }];
     });
   });
 
-  protected readonly wires = computed(() => {
-    const lab = this.session.lab();
-    if (!lab) return [];
+  /** Port position on the bench, or null when the device or its view does not show that port. */
+  private readonly anchor = computed(() => {
     const byId = new Map(this.placed().map((p) => [p.id, p]));
-    const anchor = (address: string): TerminalAnchor | null => {
+    return (address: string): TerminalAnchor | null => {
       const { deviceId, portId } = parseAddress(address);
       const item = byId.get(deviceId);
       const t = item?.view.terminals(item.device)[portId];
       return item && t ? { x: item.x + t.x, y: item.y + t.y, dir: t.dir } : null;
     };
+  });
 
+  /** Rubber tubes between hose fittings; fittings pushed onto each other need no tube to be seen. */
+  protected readonly tubes = computed(() => this.hang(this.session.lab()?.tubes ?? []));
+
+  /** Signal cables from sensors to instruments. */
+  protected readonly cables = computed(() => this.hang(this.session.lab()?.cables ?? []));
+
+  private hang(connections: readonly (readonly [string, string])[]): { key: string; d: string }[] {
+    const anchor = this.anchor();
+    return connections.flatMap(([from, to]) => {
+      const a = anchor(from);
+      const b = anchor(to);
+      if (!a || !b || Math.hypot(b.x - a.x, b.y - a.y) < 1) return [];
+      return [{ key: `${from}|${to}`, d: flexibleWire(a, b) }];
+    });
+  }
+
+  protected readonly wires = computed(() => {
+    const lab = this.session.lab();
+    if (!lab) return [];
+    const anchor = this.anchor();
+
+    const colors = wireColors(lab);
     const segments: { key: string; color: string; from: string; to: string; a: TerminalAnchor; b: TerminalAnchor }[] = [];
     lab.wires.forEach((wire, index) => {
       const ends = wire.flatMap((address) => {
         const a = anchor(address);
         return a ? [{ address, a }] : [];
       });
-      const color = WIRE_COLORS[index % WIRE_COLORS.length]!;
+      const color = colors[index]!;
       for (const [i, j] of spanningTree(ends.map((e) => e.a))) {
         const p = ends[i]!;
         const q = ends[j]!;

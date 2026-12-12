@@ -223,11 +223,11 @@ describe('Needle (damped oscillator)', () => {
   });
 });
 
-describe('Signal links', () => {
+describe('Cables', () => {
   const source = defineDevice({
     type: 'test-source',
     title: 'Source',
-    ports: {},
+    ports: { plug: { domain: 'signal', source: 'out' } },
     params: { value: { label: 'v', unit: '', default: 3 } },
     readings: { out: { label: 'out', unit: '' } },
     observe: (_ctx, { p }) => ({ out: p.value }),
@@ -235,7 +235,7 @@ describe('Signal links', () => {
   const sink = defineDevice({
     type: 'test-sink',
     title: 'Sink',
-    ports: {},
+    ports: { jack: { domain: 'signal', sink: 'in' }, wrong: { domain: 'signal', sink: 'nope' } },
     params: {},
     inputs: ['in'],
     readings: { seen: { label: 'seen', unit: '' } },
@@ -243,13 +243,13 @@ describe('Signal links', () => {
   });
   registerDevice(source, sink);
 
-  it('passes a reading to an input with a one-step delay', () => {
+  it('pass a reading to an input with a one-step delay', () => {
     const lab = defineLab({
       id: 's',
       title: 's',
       devices: { S: { type: 'test-source' }, T: { type: 'test-sink' } },
       wires: [],
-      links: [['S.out', 'T.in']],
+      cables: [['S.plug', 'T.jack']],
       journal: {},
       answer: {},
     });
@@ -258,16 +258,96 @@ describe('Signal links', () => {
     expect(rt.step(0.01).devices['T']!.readings['seen']).toBe(6);
   });
 
-  it('rejects a link to a missing input', () => {
+  it('reject a port whose input the device does not have', () => {
     const lab = defineLab({
       id: 's',
       title: 's',
       devices: { S: { type: 'test-source' }, T: { type: 'test-sink' } },
       wires: [],
-      links: [['S.out', 'T.nope']],
+      cables: [['S.plug', 'T.wrong']],
       journal: {},
       answer: {},
     });
     expect(() => new LabRuntime(lab, { seed: 1 })).toThrow(/no input "nope"/);
+  });
+});
+
+describe('Tubes', () => {
+  const lab = (tubes: readonly (readonly [string, string])[], wires: readonly (readonly [string, string])[] = []) =>
+    defineLab({
+      id: 'p',
+      title: 'p',
+      devices: { K: { type: 'micro-compressor', controls: { power: 1 } }, F: { type: 'gas-flask' }, M: { type: 'water-manometer' } },
+      wires,
+      tubes,
+      journal: {},
+      answer: {},
+    });
+
+  it('carry the pressure from the fitting that sets it to the one that feels it', () => {
+    const rt = new LabRuntime(lab([['K.outlet', 'F.inlet'], ['F.outlet', 'M.inlet']]), { seed: 1, noise: false });
+    let snap = rt.step(0.01);
+    for (let i = 0; i < 3000; i++) snap = rt.step(0.01);
+    expect(snap.devices['F']!.readings['pressure']).toBeGreaterThan(1000);
+    expect(snap.devices['M']!.readings['difference']).toBeGreaterThan(0.1);
+  });
+
+  it('without a tube the flask stays at room pressure', () => {
+    const rt = new LabRuntime(lab([['F.outlet', 'M.inlet']]), { seed: 1, noise: false });
+    let snap = rt.step(0.01);
+    for (let i = 0; i < 500; i++) snap = rt.step(0.01);
+    expect(Math.abs(snap.devices['F']!.readings['pressure']!)).toBeLessThan(1e-6);
+  });
+
+  it('reject a tube with two fittings that set the pressure', () => {
+    expect(() => new LabRuntime(lab([['K.outlet', 'F.outlet']]), { seed: 1 })).toThrow(/exactly one/);
+  });
+
+  it('reject a second tube on one fitting', () => {
+    expect(() => new LabRuntime(lab([['F.outlet', 'M.inlet'], ['K.outlet', 'M.inlet']]), { seed: 1 })).toThrow(/already has a tube/);
+  });
+
+  it('a wire cannot go on a hose fitting', () => {
+    expect(() => new LabRuntime(lab([], [['F.outlet', 'M.inlet']]), { seed: 1 })).toThrow(/a wire needs an electric port/);
+  });
+});
+
+describe('Mounts', () => {
+  it('a photogate clamped on the stand goes dark only while the rod crosses its beam', () => {
+    const lab = defineLab({
+      id: 'm',
+      title: 'm',
+      devices: { P: { type: 'reversible-pendulum' }, G: { type: 'photogate' } },
+      wires: [],
+      mounts: [['G.mount', 'P.gate']],
+      journal: {},
+      answer: {},
+    });
+    const rt = new LabRuntime(lab, { seed: 1, noise: false });
+    rt.setControl('P', 'angle', (5 * Math.PI) / 180);
+    rt.step(0.001);
+    rt.setControl('P', 'released', 1);
+    let dark = 0;
+    let light = 0;
+    for (let i = 0; i < 2000; i++) {
+      const signal = rt.step(0.001).devices['G']!.readings['signal']!;
+      if (signal <= 0) dark++;
+      else light++;
+    }
+    expect(dark).toBeGreaterThan(0);
+    expect(light).toBeGreaterThan(dark);
+  });
+
+  it('a cable cannot go on a mounting point', () => {
+    const lab = defineLab({
+      id: 'm',
+      title: 'm',
+      devices: { P: { type: 'reversible-pendulum' }, T: { type: 'millisecond-timer' } },
+      wires: [],
+      cables: [['P.gate', 'T.gate']],
+      journal: {},
+      answer: {},
+    });
+    expect(() => new LabRuntime(lab, { seed: 1 })).toThrow(/a cable needs a signal port/);
   });
 });

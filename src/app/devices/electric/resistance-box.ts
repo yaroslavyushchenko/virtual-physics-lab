@@ -6,48 +6,60 @@ export interface ResistanceRange {
   readonly factor: string;
 }
 
-/** Range switch positions: the multiplier in ohms, shown as a unit plus a small factor. */
-export const RESISTANCE_RANGES: readonly ResistanceRange[] = [
-  { value: 1, unit: 'Ом', factor: '×1' },
-  { value: 10, unit: 'Ом', factor: '×10' },
-  { value: 100, unit: 'Ом', factor: '×100' },
-  { value: 1e3, unit: 'кОм', factor: '×1' },
-  { value: 1e4, unit: 'кОм', factor: '×10' },
-  { value: 1e5, unit: 'кОм', factor: '×100' },
-  { value: 1e6, unit: 'МОм', factor: '×1' },
-];
+export const RESISTANCE_DEFAULTS = { rangeMin: 1, rangeMax: 1e6, scaleMax: 10 } as const;
 
-const SCALE_MAX = 10;
-
-/** Controls that give `ohms`: the lowest range that still reaches it, and the slider position. */
-export function resistanceControls(ohms: number): { range: number; value: number } {
-  const target = Math.max(0, ohms);
-  const range =
-    RESISTANCE_RANGES.find((r) => target <= r.value * SCALE_MAX)?.value ?? RESISTANCE_RANGES.at(-1)!.value;
-  return { range, value: Math.min(SCALE_MAX, target / range) };
+/** Range switch positions: every power of ten from rangeMin to rangeMax ohms. */
+export function resistanceRanges(p: { rangeMin: number; rangeMax: number } = RESISTANCE_DEFAULTS): readonly number[] {
+  const from = Math.round(Math.log10(Math.max(p.rangeMin, 1e-3)));
+  const to = Math.max(from, Math.round(Math.log10(Math.max(p.rangeMax, p.rangeMin))));
+  return Array.from({ length: to - from + 1 }, (_, i) => 10 ** (from + i));
 }
 
-/** Variable resistance box: one 0…10 slider and a range multiplier, R = value × range. */
+/** A range shown as a unit plus a small factor: 1e4 → "кОм", "×10". */
+export function rangeLabel(value: number): ResistanceRange {
+  const [base, unit] = value >= 1e6 ? [1e6, 'МОм'] : value >= 1e3 ? [1e3, 'кОм'] : [1, 'Ом'];
+  return { value, unit, factor: `×${Math.round((value / base) * 1000) / 1000}` };
+}
+
+/** Controls that give `ohms`: the lowest range that still reaches it, and the slider position. */
+export function resistanceControls(
+  ohms: number,
+  p: { rangeMin: number; rangeMax: number; scaleMax: number } = RESISTANCE_DEFAULTS,
+): { range: number; value: number } {
+  const target = Math.max(0, ohms);
+  const ranges = resistanceRanges(p);
+  const range = ranges.find((r) => target <= r * p.scaleMax) ?? ranges.at(-1)!;
+  return { range, value: Math.min(p.scaleMax, target / range) };
+}
+
+/** Variable resistance box: one 0…scaleMax slider and a decade range multiplier, R = value × range. */
 export const resistanceBox = defineDevice({
   type: 'resistance-box',
   title: 'Магазин опорів',
   ports: { a: { domain: 'electric' }, b: { domain: 'electric' } },
-  params: {},
-  controls: () => ({
+  params: {
+    rangeMin: { label: 'Найменший множник', unit: 'Ohm', default: RESISTANCE_DEFAULTS.rangeMin, min: 0 },
+    rangeMax: { label: 'Найбільший множник', unit: 'Ohm', default: RESISTANCE_DEFAULTS.rangeMax, min: 0 },
+    scaleMax: { label: 'Межа шкали повзунка', unit: '', default: RESISTANCE_DEFAULTS.scaleMax, min: 0 },
+  },
+  controls: (p) => ({
     range: {
       kind: 'discrete',
       label: 'Діапазон',
-      options: RESISTANCE_RANGES.map((r) => ({ value: r.value, label: `${r.factor} ${r.unit}` })),
-      default: RESISTANCE_RANGES.at(-1)!.value,
+      options: resistanceRanges(p).map((value) => {
+        const r = rangeLabel(value);
+        return { value, label: `${r.factor} ${r.unit}` };
+      }),
+      default: resistanceRanges(p).at(-1)!,
     },
     value: {
       kind: 'continuous',
       label: 'Положення повзунка',
       unit: '',
       min: 0,
-      max: SCALE_MAX,
-      default: SCALE_MAX,
-      steps: { coarse: 0.5, fine: 0.01 },
+      max: p.scaleMax,
+      default: p.scaleMax,
+      steps: { coarse: p.scaleMax / 20, fine: p.scaleMax / 1000 },
     },
   }),
   readings: {

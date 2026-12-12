@@ -19,6 +19,12 @@ const X0 = 60;
 const X1 = 840;
 const WIRE_Y = 62;
 
+/** 1, 2 or 5 times a power of ten, nearest to x from above. */
+function niceStep(x: number): number {
+  const p = 10 ** Math.floor(Math.log10(x));
+  return ([1, 2, 5, 10].find((m) => m * p >= x * 0.999) ?? 10) * p;
+}
+
 const sliderX = (d: DeviceSnapshot): number => {
   const L = d.params['L'] ?? 0.3;
   return X0 + ((d.controls['position'] ?? 0) / L) * (X1 - X0);
@@ -41,6 +47,9 @@ const sliderX = (d: DeviceSnapshot): number => {
     <svg:rect [attr.x]="W - 54" y="36" width="46" height="46" rx="5" fill="url(#lab-bakelite)" />
     <svg:text x="31" y="78" text-anchor="middle" font-size="11" fill="#d6d3d1" font-family="Georgia, serif">A</svg:text>
     <svg:text [attr.x]="W - 31" y="78" text-anchor="middle" font-size="11" fill="#d6d3d1" font-family="Georgia, serif">B</svg:text>
+
+    <!-- The plate straddles the top edge; the carriage is drawn later, so it passes over it. -->
+    <svg:g labPlate [x]="X0 + 20" [y]="17" align="start" [text]="device().label" [device]="device()" />
 
     <svg:rect [attr.x]="X0 - 8" y="82" [attr.width]="X1 - X0 + 16" height="30" rx="2" fill="#f4ecd6" stroke="#b9a678" stroke-width="0.8" />
     @for (t of ticks(); track t.x) {
@@ -111,7 +120,6 @@ const sliderX = (d: DeviceSnapshot): number => {
     </svg:g>
 
 
-    <svg:g labPlate [x]="80" [y]="-2" align="start" [text]="device().label" [device]="device()" />
     <svg:g labTerminal [x]="31" [y]="52" />
     <svg:g labTerminal [x]="W - 31" [y]="52" />
   `,
@@ -144,9 +152,6 @@ export class RheochordView {
     { label: '»', x: 810, dir: 1, size: 'coarse', aria: 'Праворуч грубо' },
   ] as const;
 
-  /** How much larger the loupe draws the scale than the rheochord itself. */
-  protected readonly magnification = Math.round(LOUPE_PX_PER_CM / ((X1 - X0) / 30));
-
   protected readonly loupeTicks = computed(() => {
     const Lcm = this.lengthCm();
     const pos = fromSI(this.device().controls['position'] ?? 0, 'cm');
@@ -170,15 +175,24 @@ export class RheochordView {
 
   private readonly lengthCm = computed(() => fromSI(this.device().params['L'] ?? 0.3, 'cm'));
 
+  /**
+   * Scale ticks for any wire length: the smallest step of 1, 2 or 5 × 10ⁿ mm that stays at least 2.5 px apart,
+   * with longer ticks every 5 and 10 steps and about six numbers along the scale.
+   */
   protected readonly ticks = computed(() => {
     const Lcm = this.lengthCm();
-    return Array.from({ length: Math.round(Lcm * 10) + 1 }, (_, mm) => {
-      const cm = mm / 10;
+    const mmPerPx = (Lcm * 10) / (X1 - X0);
+    const step = niceStep(2.5 * mmPerPx);
+    const labelEvery = niceStep(Lcm / 6) * 10;
+    const n = Math.floor((Lcm * 10) / step + 1e-9);
+    return Array.from({ length: n + 1 }, (_, i) => {
+      const mm = i * step;
+      const isLabel = Math.abs(mm / labelEvery - Math.round(mm / labelEvery)) < 1e-9;
       return {
-        x: X0 + (cm / Lcm) * (X1 - X0),
-        h: mm % 50 === 0 ? 16 : mm % 10 === 0 ? 11 : mm % 5 === 0 ? 7 : 4,
-        w: mm % 10 === 0 ? 1 : 0.4,
-        label: mm % 50 === 0 ? String(cm) : mm % 10 === 0 ? '' : null,
+        x: X0 + (mm / 10 / Lcm) * (X1 - X0),
+        h: isLabel ? 16 : i % 10 === 0 ? 11 : i % 5 === 0 ? 7 : 4,
+        w: isLabel || i % 10 === 0 ? 1 : 0.4,
+        label: isLabel ? (mm / 10).toLocaleString('uk-UA') : null,
       };
     });
   });

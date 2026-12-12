@@ -10,7 +10,7 @@ import type { InstrumentView } from './view-registry';
   imports: [LabCellCase],
   host: { overflow: 'visible' },
   template: `
-    <svg:g labCellCase [device]="device()" title="Елемент" [line1]="emf()">
+    <svg:g labCellCase [device]="device()" [title]="'Гальванічний|елемент'" [line1]="emf()">
       <svg:rect x="26" y="50" width="42" height="54" rx="5" fill="#9ca3af" />
       <svg:rect x="26" y="50" width="42" height="54" rx="5" fill="url(#lab-metal)" opacity="0.6" />
       <svg:rect x="30" y="56" width="34" height="44" rx="3" fill="#3f3a33" />

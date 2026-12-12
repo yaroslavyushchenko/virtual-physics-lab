@@ -6,19 +6,19 @@ import { LabBench } from '../bench/bench';
 import { LabSession } from '../bench/lab-session';
 import { labStorage } from '../bench/lab-storage';
 import { LabSchematic } from '../schematic/schematic';
-import { CatBadge } from '../catalyst/badge';
+import { LabNotices } from './lab-notices';
 import { CatButton } from '../catalyst/button';
-import { CatDescriptionDetails, CatDescriptionList, CatDescriptionTerm } from '../catalyst/description-list';
 import { CatDialog, CatDialogActions, CatDialogBody, CatDialogDescription, CatDialogTitle } from '../catalyst/dialog';
 import { CatDivider } from '../catalyst/divider';
 import { CatHeading, CatSubheading } from '../catalyst/heading';
-import { CatNavbar, CatNavbarDivider, CatNavbarItem, CatNavbarSection, CatNavbarSpacer } from '../catalyst/navbar';
+import { CatNavbar, CatNavbarDivider, CatNavbarItem, CatNavbarSection } from '../catalyst/navbar';
 import { CatInput, CatInputControl } from '../catalyst/input';
 import { CatSwitch } from '../catalyst/switch';
-import { CatStrong, CatText } from '../catalyst/text';
+import { CatText } from '../catalyst/text';
 import { formatNumber, formatValue, unitLabel } from '../format';
 
-const MAX_SEED = 1_000_000;
+/** Variants are numbered 1…MAX_SEED, short enough to hand out to a group. */
+const MAX_SEED = 999;
 
 type Tab = 'bench' | 'schematic' | 'passport' | 'about';
 
@@ -30,11 +30,8 @@ type Tab = 'bench' | 'schematic' | 'passport' | 'about';
     RouterLink,
     LabBench,
     LabSchematic,
-    CatBadge,
+    LabNotices,
     CatButton,
-    CatDescriptionDetails,
-    CatDescriptionList,
-    CatDescriptionTerm,
     CatDialog,
     CatDialogActions,
     CatDialogBody,
@@ -48,8 +45,6 @@ type Tab = 'bench' | 'schematic' | 'passport' | 'about';
     CatNavbarDivider,
     CatNavbarItem,
     CatNavbarSection,
-    CatNavbarSpacer,
-    CatStrong,
     CatSubheading,
     CatSwitch,
     CatText,
@@ -64,14 +59,18 @@ export class LabPage {
   protected readonly session = inject(LabSession);
   private readonly router = inject(Router);
   protected readonly lab = computed(() => findLab(this.id()) ?? null);
-  protected readonly tabs: readonly { id: Tab; label: string }[] = [
-    { id: 'bench', label: 'Стіл' },
-    { id: 'schematic', label: 'Схема' },
-    { id: 'passport', label: 'Паспорт приладів' },
-    { id: 'about', label: 'Опис' },
-  ];
+  /** A lab without wires has no circuit to draw. */
+  protected readonly tabs = computed(() => {
+    const all: readonly { id: Tab; label: string }[] = [
+      { id: 'bench', label: 'Стіл' },
+      { id: 'schematic', label: 'Схема' },
+      { id: 'passport', label: 'Паспорт приладів' },
+      { id: 'about', label: 'Опис' },
+    ];
+    return (this.lab()?.wires.length ?? 0) > 0 ? all : all.filter((t) => t.id !== 'schematic');
+  });
   protected readonly tab = signal<Tab>('bench');
-  protected readonly showHints = signal(false);
+  protected readonly isString = (v: unknown): v is string => typeof v === 'string';
   protected readonly checkOpen = signal(false);
 
   /** Journal columns: one per measured quantity. */
@@ -80,70 +79,53 @@ export class LabPage {
     if (!lab) return [];
     return this.session.series().map((s) => {
       const spec = lab.journal[s.key]!;
-      const st = s.stats;
-      const f = (v: number, digits = 3) => formatNumber(v, spec.unit, digits);
       return {
         key: s.key,
         label: spec.label,
         unit: unitLabel(spec.unit),
         hint: spec.hint ?? '',
         cells: s.values.map((v) => (v === null ? '' : formatNumber(v, spec.unit))),
-        stats: st && {
-          n: st.n,
-          mean: f(st.mean),
-          sd: st.n > 1 ? f(st.sdMean) : '—',
-          t: st.n > 1 ? st.t.toLocaleString('uk-UA') : '—',
-          random: st.n > 1 ? f(st.random) : '—',
-          instrument: f(st.instrument),
-          total: f(st.total),
-        },
       };
     });
   });
 
-  protected readonly statRows = [
-    { key: 'n', label: 'n', title: 'Кількість дослідів' },
-    { key: 'mean', label: 'Середнє', title: 'Середнє арифметичне' },
-    { key: 'sd', label: 'S', title: 'Середнє квадратичне відхилення середнього' },
-    { key: 't', label: 't', title: 'Коефіцієнт Стьюдента' },
-    { key: 'random', label: 'Δвип = t·S', title: 'Випадкова похибка' },
-    { key: 'instrument', label: 'Δприл', title: 'Приладова похибка (половина ціни поділки)' },
-    { key: 'total', label: 'Δ', title: '√(Δвип² + Δприл²)' },
-  ] as const;
-
   protected readonly rowIndexes = computed(() => Array.from({ length: this.session.trials() }, (_, i) => i));
 
-  protected readonly results = computed(() =>
-    this.session.results().map((r) => {
-      const deviation = r.value !== null && r.expected ? Math.abs(r.value - r.expected) / Math.abs(r.expected) : null;
-      const relative = r.value !== null && r.error !== null && r.value !== 0 ? r.error / Math.abs(r.value) : null;
-      const percent = (x: number) => `${(x * 100).toLocaleString('uk-UA', { maximumFractionDigits: 2 })} %`;
-      return {
-        ...r,
-        valueText: r.value === null ? '—' : formatValue(r.value, r.unit, 4),
-        errorText: r.error === null ? '—' : `± ${formatValue(r.error, r.unit, 4)}`,
-        relativeText: relative === null ? '—' : percent(relative),
-        expectedText: r.expected === null ? '—' : formatValue(r.expected, r.unit, 4),
-        deviationText: deviation === null ? '—' : percent(deviation),
-        /** Whether the true value lies inside value ± error. */
-        inside: r.value !== null && r.error !== null && r.expected !== null ? Math.abs(r.value - r.expected) <= r.error : null,
-      };
-    }),
-  );
-
-  protected readonly readingRows = computed(() => {
-    const snap = this.session.measurement();
-    if (!snap) return [];
-    return Object.values(snap.devices).flatMap((d) =>
-      Object.entries(getDevice(d.type).readings ?? {})
-        .filter(([, spec]) => spec.unit !== '')
-        .map(([key, spec]) => ({
-          key: `${d.id}.${key}`,
-          label: `${d.label}: ${spec.label.toLowerCase()}`,
-          value: formatValue(d.shown[key] ?? 0, displayUnit(spec.unit)),
-        })),
-    );
+  /** Fields for the student's own results: value and absolute error, in the answer's display unit. */
+  protected readonly answers = computed(() => {
+    const lab = this.session.lab();
+    if (!lab) return [];
+    const saved = this.session.answers();
+    return Object.entries(lab.answer).map(([key, spec]) => {
+      const unit = displayUnit(spec.unit);
+      const a = saved[key];
+      const text = (v: number | null | undefined) => (v === null || v === undefined ? '' : formatNumber(v, unit, 6));
+      return { key, label: spec.label, unit, unitText: unitLabel(unit), value: text(a?.value), error: text(a?.error) };
+    });
   });
+
+  protected readonly checks = signal<readonly { key: string; label: string; text: string; ok: boolean | null }[]>([]);
+
+  protected recordAnswer(key: string, field: 'value' | 'error', unit: Unit, text: string): void {
+    const v = parseDecimal(text);
+    this.session.setAnswer(key, field, v === null ? null : toSI(field === 'error' ? Math.abs(v) : v, unit));
+  }
+
+  protected openCheck(): void {
+    const percent = (x: number) => `${(x * 100).toLocaleString('uk-UA', { maximumFractionDigits: 1 })} %`;
+    this.checks.set(
+      this.answers().map((a) => {
+        const r = this.session.check(a.key);
+        if (!r) return { key: a.key, label: a.label, text: 'Впишіть значення, щоб перевірити.', ok: null };
+        const off = `Відхилення від істинного значення ${percent(r.deviation)}.`;
+        if (r.inside === null) return { key: a.key, label: a.label, text: `${off} Додайте похибку, щоб перевірити інтервал.`, ok: null };
+        return r.inside
+          ? { key: a.key, label: a.label, text: `Істинне значення лежить у вашому інтервалі. ${off}`, ok: true }
+          : { key: a.key, label: a.label, text: `Істинне значення поза вашим інтервалом. ${off}`, ok: false };
+      }),
+    );
+    this.checkOpen.set(true);
+  }
 
   protected readonly passport = computed(() => {
     const snap = this.session.passportSnapshot();
@@ -152,7 +134,8 @@ export class LabPage {
       const def = getDevice(d.type);
       return {
         id: d.id,
-        title: `${d.label} — ${def.title}`,
+        // "R_д" is written Rд in plain text; a label equal to the title (Реохорд) is not repeated.
+        title: d.label === def.title ? def.title : `${def.title} ${d.label.replace('_', '')}`,
         params: Object.entries(d.params).map(([key, value]) => ({
           key,
           label: def.params[key]!.label,
@@ -179,9 +162,8 @@ export class LabPage {
   protected recordCell(key: string, trial: number, text: string): void {
     const lab = this.session.lab();
     if (!lab) return;
-    const trimmed = text.trim().replace(',', '.');
-    const value = Number.parseFloat(trimmed);
-    this.session.record(key, trial, trimmed === '' || !Number.isFinite(value) ? null : toSI(value, lab.journal[key]!.unit));
+    const value = parseDecimal(text);
+    this.session.record(key, trial, value === null ? null : toSI(value, lab.journal[key]!.unit));
   }
 
   protected readonly resetOpen = signal(false);
@@ -203,14 +185,17 @@ export class LabPage {
   private goToVariant(seed: number): void {
     void this.router.navigate([], { queryParams: { variant: seed }, replaceUrl: true });
   }
+}
 
-  protected formatTime(seconds: number): string {
-    return `${seconds.toLocaleString('uk-UA', { maximumFractionDigits: 1 })} с`;
-  }
+/** Accepts "12,34" as well as "12.34"; empty or invalid text gives null. */
+function parseDecimal(text: string): number | null {
+  const trimmed = text.trim().replace(',', '.');
+  const value = Number.parseFloat(trimmed);
+  return trimmed === '' || !Number.isFinite(value) ? null : value;
 }
 
 function randomSeed(): number {
-  return Math.floor(Math.random() * MAX_SEED);
+  return 1 + Math.floor(Math.random() * MAX_SEED);
 }
 
 /** Tiny currents read better in microamperes. */

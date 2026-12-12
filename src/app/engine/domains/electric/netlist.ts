@@ -29,31 +29,32 @@ export function buildNetlist(devices: ReadonlyMap<string, AnyDevice>, wires: rea
   const keys: string[] = [];
   const index = new Map<string, number>();
   for (const [deviceId, def] of devices) {
-    for (const portId of Object.keys(def.ports)) {
+    for (const [portId, spec] of Object.entries(def.ports)) {
+      if (spec.domain !== 'electric') continue;
       index.set(`${deviceId}.${portId}`, keys.length);
       keys.push(`${deviceId}.${portId}`);
     }
   }
 
-  const resolve = (address: string): { i: number; domain: string } => {
+  const resolve = (address: string): number => {
     const { deviceId, portId } = parseAddress(address);
     const def = devices.get(deviceId);
     if (!def) throw new Error(`Wire refers to unknown device "${deviceId}" (${address})`);
+    if (def.ports[portId] && def.ports[portId].domain !== 'electric') {
+      throw new Error(`Port ${address} is ${def.ports[portId].domain}, a wire needs an electric port`);
+    }
     const i = index.get(address);
     if (i === undefined) {
       throw new Error(`Device "${deviceId}" (${def.type}) has no port "${portId}". Ports: ${Object.keys(def.ports).join(', ')}`);
     }
-    return { i, domain: def.ports[portId]!.domain };
+    return i;
   };
 
   const uf = new UnionFind(keys.length);
   const connected = new Set<string>();
   for (const wire of wires) {
     const ends = wire.map(resolve);
-    if (ends.some((e) => e.domain !== ends[0]!.domain)) {
-      throw new Error(`Wire ${wire.join(' — ')} connects different domains`);
-    }
-    for (const e of ends) uf.union(ends[0]!.i, e.i);
+    for (const e of ends) uf.union(ends[0]!, e);
     for (const address of wire) connected.add(address);
   }
 

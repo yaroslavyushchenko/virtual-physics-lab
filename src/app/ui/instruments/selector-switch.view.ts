@@ -5,8 +5,13 @@ import { LabPlate } from './shared/plate';
 import { LabTerminal } from './shared/terminal';
 import type { InstrumentView } from './view-registry';
 
-const CX = 80;
-const CY = 66;
+const W = 160;
+const H = 164;
+const CX = W / 2;
+const CY = 74;
+/** Terminals: the common one in the middle, 1 and 2 symmetric about it. */
+const TY = 146;
+const TX = { 1: 30, common: CX, 2: W - 30 } as const;
 const ARM = 44;
 const POSITIONS = [
   { value: 1, angle: -60, label: '1' },
@@ -25,8 +30,8 @@ const polar = (angle: number, r: number) => {
   imports: [LabTerminal, LabPlate],
   host: { overflow: 'visible' },
   template: `
-    <svg:rect transform="translate(4 6)" x="0" y="0" width="160" height="152" rx="10" fill="#000" opacity="0.22" />
-    <svg:rect x="0" y="0" width="160" height="152" rx="10" fill="url(#lab-bakelite)" />
+    <svg:rect transform="translate(4 6)" x="0" y="0" [attr.width]="W" [attr.height]="H" rx="10" fill="#000" opacity="0.22" />
+    <svg:rect x="0" y="0" [attr.width]="W" [attr.height]="H" rx="10" fill="url(#lab-bakelite)" />
     <svg:circle [attr.cx]="CX" [attr.cy]="CY" r="56" fill="#1a1714" stroke="#000" stroke-opacity="0.4" />
 
     @for (p of positions; track p.value) {
@@ -49,7 +54,8 @@ const polar = (angle: number, r: number) => {
 
     <svg:g
       [style.transform]="'rotate(' + angle() + 'deg)'"
-      style="transform-origin: 80px 66px; transform-box: view-box; transition: transform 160ms ease-out"
+      [style.transform-origin]="CX + 'px ' + CY + 'px'"
+      style="transform-box: view-box; transition: transform 150ms ease-out"
       pointer-events="none"
     >
       <svg:rect [attr.x]="CX - 1" [attr.y]="CY - ARM + 2" width="8" [attr.height]="ARM + 2" rx="3" fill="#000" opacity="0.35" />
@@ -59,15 +65,19 @@ const polar = (angle: number, r: number) => {
       <svg:line [attr.x1]="CX" [attr.y1]="CY - 14" [attr.x2]="CX" [attr.y2]="CY - 4" stroke="#fafaf9" stroke-width="2" stroke-linecap="round" />
     </svg:g>
 
-    <svg:g labPlate [x]="6" [y]="-30" align="start" [text]="device().label" [device]="device()" />
-    <svg:g labTerminal [x]="30" [y]="134" sign="1" [labelDy]="-16" />
-    <svg:g labTerminal [x]="80" [y]="134" />
-    <svg:g labTerminal [x]="130" [y]="134" sign="2" [labelDy]="-16" />
+    <svg:g labPlate [x]="0" [y]="-11" [width]="W" [text]="device().label" [device]="device()" />
+    <svg:g labTerminal [x]="TX[1]" [y]="TY" sign="1" [labelDx]="-18" [labelDy]="5" />
+    <svg:g labTerminal [x]="TX.common" [y]="TY" />
+    <svg:g labTerminal [x]="TX[2]" [y]="TY" sign="2" [labelDx]="18" [labelDy]="5" />
   `,
 })
 export class SelectorSwitchView {
   readonly device = input.required<DeviceSnapshot>();
   private readonly session = inject(LabSession);
+  protected readonly W = W;
+  protected readonly H = H;
+  protected readonly TX = TX;
+  protected readonly TY = TY;
   protected readonly CX = CX;
   protected readonly CY = CY;
   protected readonly ARM = ARM;
@@ -83,6 +93,10 @@ export class SelectorSwitchView {
 export const selectorSwitchView: InstrumentView = {
   type: 'selector-switch',
   component: SelectorSwitchView,
-  size: { w: 160, h: 152 },
-  terminals: () => ({ '1': { x: 30, y: 134, dir: 'down' }, common: { x: 80, y: 134, dir: 'down' }, '2': { x: 130, y: 134, dir: 'down' } }),
+  size: { w: W, h: H },
+  terminals: () => ({
+    '1': { x: TX[1], y: TY, dir: 'down' },
+    common: { x: TX.common, y: TY, dir: 'down' },
+    '2': { x: TX[2], y: TY, dir: 'down' },
+  }),
 };

@@ -26,6 +26,11 @@ const UNIT_LABELS: Record<Unit, string> = {
   'm/s2': 'м/с²',
   kg: 'кг',
   g: 'г',
+  Pa: 'Па',
+  kPa: 'кПа',
+  K: 'К',
+  L: 'л',
+  'kg/m3': 'кг/м³',
 };
 
 export function unitLabel(unit: Unit): string {

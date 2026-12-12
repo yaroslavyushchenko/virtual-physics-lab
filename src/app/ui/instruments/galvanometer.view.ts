@@ -11,6 +11,15 @@ const CX = 120;
 const CY = 138;
 const R = 92;
 const SPAN = 45;
+/** Terminals symmetric about the scale centre. */
+const TX = 70;
+const TY = 190;
+
+/** 1, 2 or 5 times a power of ten, nearest to x from above. */
+function niceStep(x: number): number {
+  const p = 10 ** Math.floor(Math.log10(x));
+  return ([1, 2, 5, 10].find((m) => m * p >= x * 0.999) ?? 10) * p;
+}
 
 /** Point at radius r and angle a (degrees from vertical, clockwise positive). */
 const polar = (r: number, a: number) => {
@@ -31,7 +40,7 @@ const polar = (r: number, a: number) => {
     <svg:rect x="20" y="20" width="200" height="132" rx="8" fill="url(#lab-dial)" />
     <svg:path [attr.d]="mirrorArc" fill="none" stroke="url(#lab-mirror)" stroke-width="5" />
 
-    @for (t of ticks; track t.v) {
+    @for (t of ticks(); track t.v) {
       <svg:line
         [attr.x1]="t.x1"
         [attr.y1]="t.y1"
@@ -59,12 +68,12 @@ const polar = (r: number, a: number) => {
     <svg:circle [attr.cx]="CX" [attr.cy]="CY" r="8" fill="url(#lab-metal)" stroke="#44403c" stroke-width="0.8" />
     <svg:path d="M24 24 h192 a6 6 0 0 1 4 4 v30 C150 48 80 70 24 96 Z" fill="url(#lab-glass)" pointer-events="none" />
 
-    <svg:circle cx="120" cy="176" r="6" [attr.fill]="over() ? '#ef4444' : '#3f1d1d'" [attr.filter]="over() ? 'url(#lab-glow)' : null" />
-    <svg:text x="132" y="180" font-size="9" fill="#a8a29e">зашкалювання</svg:text>
+    <svg:circle [attr.cx]="CX - 34" [attr.cy]="TY" r="6" [attr.fill]="over() ? '#ef4444' : '#3f1d1d'" [attr.filter]="over() ? 'url(#lab-glow)' : null" />
+    <svg:text [attr.x]="CX - 24" [attr.y]="TY + 3" font-size="9" fill="#a8a29e">зашкалювання</svg:text>
 
-    <svg:g labPlate [x]="10" [y]="-30" align="start" [text]="device().label" [device]="device()" />
-    <svg:g labTerminal [x]="70" [y]="190" sign="+" [labelDx]="-22" [labelDy]="5" />
-    <svg:g labTerminal [x]="200" [y]="190" sign="-" [labelDx]="22" [labelDy]="5" />
+    <svg:g labPlate [x]="0" [y]="-11" [width]="W" [text]="device().label" [device]="device()" />
+    <svg:g labTerminal [x]="CX - TX" [y]="TY" sign="+" [labelDx]="-18" [labelDy]="5" />
+    <svg:g labTerminal [x]="CX + TX" [y]="TY" sign="-" [labelDx]="18" [labelDy]="5" />
   `,
 })
 export class GalvanometerView {
@@ -74,6 +83,8 @@ export class GalvanometerView {
   protected readonly CX = CX;
   protected readonly CY = CY;
   protected readonly R = R;
+  protected readonly TX = TX;
+  protected readonly TY = TY;
 
   private readonly fullScale = computed(() => this.device().params['fullScale'] ?? 30);
 
@@ -98,25 +109,33 @@ export class GalvanometerView {
     return `M ${a.x} ${a.y} A ${R - 16} ${R - 16} 0 0 1 ${b.x} ${b.y}`;
   })();
 
-  protected readonly ticks = Array.from({ length: 61 }, (_, i) => {
-    const v = i - 30;
-    const a = (v / 30) * SPAN;
-    const major = v % 10 === 0;
-    const mid = v % 5 === 0;
-    const inner = polar(R - (major ? 14 : mid ? 10 : 7), a);
-    const outer = polar(R, a);
-    const lp = polar(R + 10, a);
-    return {
-      v,
-      major: major || mid,
-      x1: inner.x,
-      y1: inner.y,
-      x2: outer.x,
-      y2: outer.y,
-      label: major ? String(Math.abs(v)) : null,
-      lx: lp.x,
-      ly: lp.y + 4,
-    };
+  /** Scale from −fullScale to +fullScale: about three labelled divisions per side, ten small ones between labels. */
+  protected readonly ticks = computed(() => {
+    const fs = this.fullScale();
+    const major = niceStep(fs / 3);
+    const minor = major / 10;
+    const n = Math.round(fs / minor);
+    return Array.from({ length: 2 * n + 1 }, (_, i) => {
+      const k = i - n;
+      const v = k * minor;
+      const a = (v / fs) * SPAN;
+      const isMajor = k % 10 === 0;
+      const isMid = k % 5 === 0;
+      const inner = polar(R - (isMajor ? 14 : isMid ? 10 : 7), a);
+      const outer = polar(R, a);
+      const lp = polar(R + 10, a);
+      return {
+        v: k,
+        major: isMajor || isMid,
+        x1: inner.x,
+        y1: inner.y,
+        x2: outer.x,
+        y2: outer.y,
+        label: isMajor ? Math.abs(v).toLocaleString('uk-UA') : null,
+        lx: lp.x,
+        ly: lp.y + 4,
+      };
+    });
   });
 }
 
@@ -124,5 +143,5 @@ export const galvanometerView: InstrumentView = {
   type: 'galvanometer',
   component: GalvanometerView,
   size: { w: W, h: H },
-  terminals: () => ({ '+': { x: 70, y: 190, dir: 'down' }, '-': { x: 200, y: 190, dir: 'down' } }),
+  terminals: () => ({ '+': { x: CX - TX, y: TY, dir: 'down' }, '-': { x: CX + TX, y: TY, dir: 'down' } }),
 };

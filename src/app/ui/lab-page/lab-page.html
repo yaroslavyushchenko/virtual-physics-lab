@@ -1,6 +1,6 @@
 @if (lab(); as lab) {
-  <div class="flex h-svh flex-col bg-zinc-100">
-    <header class="shrink-0 border-b border-zinc-950/5 bg-white px-4">
+  <div class="flex h-svh flex-col bg-zinc-100 dark:bg-zinc-950">
+    <header class="shrink-0 border-b border-zinc-950/5 bg-white px-4 dark:border-white/5 dark:bg-zinc-900">
       <nav catNavbar class="flex-wrap gap-x-4 gap-y-1">
         <a catNavbarItem routerLink="/">
           <svg data-slot="icon" viewBox="0 0 20 20" aria-hidden="true">
@@ -13,45 +13,47 @@
           Усі роботи
         </a>
         <div catNavbarDivider></div>
-        <h1 class="min-w-0 truncate text-sm/6 font-semibold text-zinc-950">{{ lab.title }}</h1>
+        <h1 class="min-w-48 flex-1 truncate text-sm/6 font-semibold text-zinc-950 dark:text-white" [title]="lab.title">
+          @if (lab.number) {
+            <span class="text-zinc-500 dark:text-zinc-400">Лаб. {{ lab.number }}</span>
+          }
+          {{ lab.title }}
+        </h1>
         <div catNavbarDivider class="max-md:hidden"></div>
         <div catNavbarSection role="tablist" aria-label="Розділи роботи">
-          @for (t of tabs; track t.id) {
+          @for (t of tabs(); track t.id) {
             <button catNavbarItem type="button" role="tab" [attr.aria-selected]="tab() === t.id" [current]="tab() === t.id" (click)="tab.set(t.id)">
               {{ t.label }}
             </button>
           }
         </div>
-        <div catNavbarSpacer></div>
         <div catNavbarSection class="flex-wrap gap-x-5 gap-y-2">
-          <label class="flex items-center gap-2 text-sm/6 text-zinc-950">
-            <span class="text-zinc-500">Варіант</span>
+          <label class="flex items-center gap-2 text-sm/6" title="Номер варіанта задає параметри приладів. З тим самим номером прилади будуть ті самі.">
+            <span class="text-zinc-500 dark:text-zinc-400">Варіант</span>
             <span catInputControl class="w-28">
               <input
                 catInput
                 type="number"
                 inputmode="numeric"
+                min="1"
+                max="999"
                 aria-label="Номер варіанта"
                 [value]="session.seed()"
                 (change)="openVariant($any($event.target).value)"
               />
             </span>
           </label>
-          <button catButton outline type="button" (click)="newVariant()">Новий</button>
-          <div class="flex items-center gap-2">
+          <button catButton outline type="button" title="Відкрити випадковий варіант з іншими параметрами приладів" (click)="newVariant()">Новий</button>
+          <div class="flex items-center gap-2" [attr.title]="lab.errorsNote ?? 'Прилади з похибками, як справжні. Вимкніть, щоб прилади були ідеальні.'">
             <button catSwitch color="emerald" aria-label="Похибки приладів" [checked]="session.noise()" (checkedChange)="session.setNoise($event)"></button>
-            <span class="text-sm/6 text-zinc-950">Похибки</span>
-          </div>
-          <div class="flex items-center gap-2">
-            <button catSwitch color="emerald" aria-label="Підказки" [(checked)]="showHints"></button>
-            <span class="text-sm/6 text-zinc-950">Підказки</span>
+            <span class="text-sm/6 text-zinc-950 dark:text-white">Похибки</span>
           </div>
         </div>
       </nav>
     </header>
 
     @if (session.error(); as error) {
-      <p class="m-4 rounded-lg bg-red-50 p-4 text-sm text-red-700 ring-1 ring-red-200">{{ error }}</p>
+      <p class="m-4 rounded-lg bg-red-50 p-4 text-sm text-red-700 ring-1 ring-red-200 dark:bg-red-500/10 dark:text-red-400 dark:ring-red-500/20">{{ error }}</p>
     }
 
     @switch (tab()) {
@@ -59,42 +61,37 @@
         <div class="flex min-h-0 flex-1 flex-col lg:flex-row">
           <div class="relative min-h-[60svh] min-w-0 flex-1 lg:min-h-0">
             <lab-bench class="h-full" />
-            @if (showHints() && session.hints().length > 0) {
-              <div class="absolute top-3 left-3 max-w-md rounded-lg bg-amber-50/95 p-3 shadow-sm ring-1 ring-amber-200">
-                @for (hint of session.hints(); track hint) {
-                  <p class="text-sm/6 text-amber-900">{{ hint }}</p>
-                }
-              </div>
-            }
           </div>
 
-          <aside class="w-full shrink-0 overflow-y-auto border-zinc-950/5 bg-white p-6 lg:w-96 lg:border-l">
+          <aside class="w-full shrink-0 overflow-y-auto border-zinc-950/5 bg-white p-6 lg:w-96 lg:border-l dark:border-white/5 dark:bg-zinc-900">
             <div class="flex items-baseline justify-between gap-3">
               <h2 catSubheading>Журнал вимірювань</h2>
-              <button catButton plain type="button" (click)="resetOpen.set(true)">Очистити</button>
+              <button catButton plain class="-me-3" type="button" title="Стерти журнал і повернути прилади в початковий стан" (click)="resetOpen.set(true)">Очистити</button>
             </div>
-            <p catText class="mt-1">Положення контакту за шкалою реохорда, у {{ columns()[0]?.unit }}.</p>
+            @if (lab.journalNote) {
+              <p catText class="mt-1">{{ lab.journalNote }}</p>
+            }
 
-            <table class="mt-4 w-full text-sm/6 text-zinc-950">
-              <thead class="text-zinc-500">
-                <tr class="border-b border-zinc-950/10">
-                  <th class="w-8 py-2 pr-2 text-left font-medium">№</th>
+            <table class="mt-4 w-full text-sm/6 text-zinc-950 dark:text-white">
+              <thead class="text-zinc-500 dark:text-zinc-400">
+                <tr>
+                  <th class="w-6 pb-1 text-left font-medium">№</th>
                   @for (c of columns(); track c.key) {
-                    <th class="px-1 py-2 text-left font-medium" [attr.title]="c.hint">{{ c.label }}, {{ c.unit }}</th>
+                    <th class="pb-1 pl-4.5 text-left font-medium" [attr.title]="c.hint">{{ c.label }}, {{ c.unit }}</th>
                   }
                 </tr>
               </thead>
               <tbody>
                 @for (i of rowIndexes(); track i) {
-                  <tr class="border-b border-zinc-950/5">
-                    <td class="py-1 pr-2 text-zinc-500 tabular-nums">{{ i + 1 }}</td>
+                  <tr>
+                    <td class="py-1 text-zinc-500 tabular-nums dark:text-zinc-400">{{ i + 1 }}</td>
                     @for (c of columns(); track c.key) {
-                      <td class="px-1 py-1">
+                      <td class="py-1 pl-2">
                         <input
                           type="text"
                           inputmode="decimal"
                           autocomplete="off"
-                          class="w-full rounded-md border border-zinc-950/10 bg-white px-2 py-1 text-sm/6 tabular-nums focus:border-zinc-950/30 focus:outline-2 focus:outline-blue-500"
+                          class="w-full rounded-md border border-zinc-950/10 bg-white px-[calc(--spacing(2.5)-1px)] py-1 text-sm/6 tabular-nums focus:border-zinc-950/30 focus:outline-2 focus:outline-blue-500 dark:border-white/10 dark:bg-white/5 dark:focus:border-white/20"
                           [attr.aria-label]="c.label + ', дослід ' + (i + 1)"
                           [value]="c.cells[i]"
                           (change)="recordCell(c.key, i, $any($event.target).value)"
@@ -114,114 +111,68 @@
               </button>
             </div>
 
-            <h3 class="mt-6 text-sm/6 font-semibold text-zinc-950">Середні значення</h3>
-            <dl class="mt-1 text-sm/6 tabular-nums">
-              @for (c of columns(); track c.key) {
-                <div class="flex items-baseline justify-between gap-3 py-0.5">
-                  <dt class="text-zinc-500">{{ c.label }}</dt>
-                  <dd class="text-zinc-950">
-                    @if (c.stats; as st) {
-                      {{ st.mean }} ± {{ st.total }} {{ c.unit }}
-                    } @else {
-                      —
-                    }
-                  </dd>
-                </div>
-              }
-            </dl>
-            <details class="group mt-2">
-              <summary class="cursor-pointer text-sm/6 text-zinc-500 select-none hover:text-zinc-950">Як рахується похибка (P = 0,95)</summary>
-              <table class="mt-2 w-full text-sm/6 text-zinc-950 tabular-nums">
-                <thead class="text-zinc-500">
-                  <tr class="border-b border-zinc-950/10">
-                    <th class="py-1 text-left font-medium"></th>
-                    @for (c of columns(); track c.key) {
-                      <th class="py-1 text-right font-medium">{{ c.label }}, {{ c.unit }}</th>
-                    }
-                  </tr>
-                </thead>
-                <tbody>
-                  @for (row of statRows; track row.key) {
-                    <tr class="border-b border-zinc-950/5">
-                      <td class="py-1 text-zinc-500" [attr.title]="row.title">{{ row.label }}</td>
-                      @for (c of columns(); track c.key) {
-                        <td class="py-1 text-right">{{ c.stats ? $any(c.stats)[row.key] : '—' }}</td>
-                      }
-                    </tr>
-                  }
-                </tbody>
-              </table>
-            </details>
-
-            <button catButton outline class="mt-6 w-full" type="button" (click)="session.measure()">Зняти покази приладів</button>
-            @if (readingRows().length > 0) {
-              <dl catDescriptionList class="mt-3">
-                @for (r of readingRows(); track r.key) {
-                  <dt catDescriptionTerm>{{ r.label }}</dt>
-                  <dd catDescriptionDetails class="tabular-nums">{{ r.value }}</dd>
-                }
-              </dl>
-            }
-
             <hr catDivider soft class="my-6" />
 
             <h2 catSubheading>Результат</h2>
-            @for (r of results(); track r.key) {
-              <div class="mt-3 flex items-baseline justify-between gap-3">
-                <span class="text-sm/6 text-zinc-500">{{ r.label }}</span>
-                <span catStrong class="text-sm/6 tabular-nums">{{ r.valueText }}</span>
-              </div>
-              <div class="mt-1 flex items-baseline justify-between gap-3">
-                <span class="text-sm/6 text-zinc-500">Абсолютна похибка</span>
-                <span class="text-sm/6 text-zinc-950 tabular-nums">{{ r.errorText }}</span>
-              </div>
-              <div class="mt-1 flex items-baseline justify-between gap-3">
-                <span class="text-sm/6 text-zinc-500">Відносна похибка ε</span>
-                <span class="text-sm/6 text-zinc-950 tabular-nums">{{ r.relativeText }}</span>
+            <p catText class="mt-1">Обчисліть за журналом самостійно й упишіть з абсолютною похибкою.</p>
+            @for (a of answers(); track a.key) {
+              <div class="mt-4">
+                <label class="text-sm/6 font-medium text-zinc-950 dark:text-white" [for]="'answer-' + a.key">{{ a.label }}, {{ a.unitText }}</label>
+                <div class="mt-2 grid grid-cols-[minmax(0,1fr)_auto_7rem] items-center gap-2">
+                  <span catInputControl>
+                    <input
+                      catInput
+                      type="text"
+                      inputmode="decimal"
+                      autocomplete="off"
+                      class="tabular-nums"
+                      [id]="'answer-' + a.key"
+                      [value]="a.value"
+                      (change)="recordAnswer(a.key, 'value', a.unit, $any($event.target).value)"
+                    />
+                  </span>
+                  <span class="text-sm/6 text-zinc-500 dark:text-zinc-400" aria-hidden="true">±</span>
+                  <span catInputControl>
+                    <input
+                      catInput
+                      type="text"
+                      inputmode="decimal"
+                      autocomplete="off"
+                      class="tabular-nums"
+                      [attr.aria-label]="'Похибка, ' + a.unitText"
+                      [value]="a.error"
+                      (change)="recordAnswer(a.key, 'error', a.unit, $any($event.target).value)"
+                    />
+                  </span>
+                </div>
               </div>
             }
-            <button catButton class="mt-4 w-full" type="button" [disabled]="results()[0]?.value === null" (click)="checkOpen.set(true)">
+            <button catButton class="mt-4 w-full" type="button" title="Порівняти ваш результат з істинним значенням варіанта, не показуючи його" (click)="openCheck()">
               Перевірити
             </button>
-
-            <hr catDivider soft class="my-6" />
-
-            <h2 catSubheading>Події</h2>
-            @if (session.events().length === 0) {
-              <p catText class="mt-2">Подій немає.</p>
-            } @else {
-              <ul class="mt-3 space-y-3">
-                @for (e of session.events(); track $index) {
-                  <li class="flex items-start gap-3">
-                    <span catBadge [color]="e.severity === 'danger' ? 'red' : e.severity === 'warning' ? 'amber' : 'zinc'">
-                      {{ formatTime(e.time) }}
-                    </span>
-                    <p catText>{{ e.message }}</p>
-                  </li>
-                }
-              </ul>
-            }
           </aside>
         </div>
       }
 
       @case ('schematic') {
-        <div class="min-h-0 flex-1 overflow-auto bg-white">
+        <div class="min-h-0 flex-1 overflow-auto bg-white dark:bg-zinc-900">
           <lab-schematic class="h-full" />
         </div>
       }
 
       @case ('passport') {
         <div class="min-h-0 flex-1 overflow-y-auto">
-          <div class="mx-auto grid max-w-6xl gap-6 p-6 md:grid-cols-2 xl:grid-cols-3">
+          <div class="mx-auto grid max-w-6xl items-start gap-6 p-6 md:grid-cols-2 xl:grid-cols-3">
             @for (d of passport(); track d.id) {
               @if (d.params.length > 0) {
-                <section class="rounded-xl bg-white p-6 shadow-xs ring-1 ring-zinc-950/5">
+                <section class="rounded-xl bg-white p-6 shadow-xs ring-1 ring-zinc-950/5 dark:bg-zinc-900 dark:ring-white/10">
                   <h2 catSubheading>{{ d.title }}</h2>
-                  <dl catDescriptionList class="mt-2">
+                  <dl class="mt-2 text-sm/6">
                     @for (p of d.params; track p.key) {
-                      <dt catDescriptionTerm>{{ p.label }}</dt>
-                      <dd catDescriptionDetails class="tabular-nums">{{ p.value }}</dd>
+                      <div class="flex items-baseline justify-between gap-6 border-t border-zinc-950/5 py-3 first:border-none dark:border-white/5">
+                        <dt class="text-pretty text-zinc-500 dark:text-zinc-400">{{ p.label }}</dt>
+                        <dd class="shrink-0 text-right whitespace-nowrap text-zinc-950 tabular-nums dark:text-white">{{ p.value }}</dd>
+                      </div>
                     }
                   </dl>
                 </section>
@@ -234,15 +185,24 @@
       @case ('about') {
         <div class="min-h-0 flex-1 overflow-y-auto">
           <article class="mx-auto max-w-3xl p-6 lg:p-10">
-            <h2 catHeading>{{ lab.title }}</h2>
+            <h2 catHeading class="text-pretty">{{ lab.title }}</h2>
             @if (lab.description) {
-              <p catText class="mt-3">{{ lab.description }}</p>
+              <p catText class="mt-3 text-pretty">{{ lab.description }}</p>
             }
             @if (lab.procedure; as steps) {
               <h3 catSubheading class="mt-8">Порядок виконання</h3>
-              <ol class="mt-3 list-decimal space-y-2 pl-5 text-sm/6 text-zinc-700">
+              <ol class="mt-3 list-decimal space-y-3 pl-5 text-sm/6 text-zinc-700 marker:text-zinc-500 dark:text-zinc-300">
                 @for (step of steps; track $index) {
-                  <li>{{ step }}</li>
+                  @if (isString(step)) {
+                    <li class="text-pretty">{{ step }}</li>
+                  } @else {
+                    <li class="text-pretty">
+                      {{ step[0] }}
+                      @for (note of step.slice(1); track $index) {
+                        <span class="mt-1 block text-zinc-500 dark:text-zinc-400">{{ note }}</span>
+                      }
+                    </li>
+                  }
                 }
               </ol>
             }
@@ -252,6 +212,8 @@
       }
     }
   </div>
+
+  <lab-notices />
 
   <cat-dialog [(open)]="resetOpen" size="sm">
     <h2 catDialogTitle>Очистити журнал?</h2>
@@ -264,26 +226,15 @@
 
   <cat-dialog [(open)]="checkOpen" size="md">
     <h2 catDialogTitle>Перевірка результату</h2>
-    <p catDialogDescription>Порівняння обчисленого значення з істинним значенням варіанта.</p>
     <div catDialogBody>
-      @for (r of results(); track r.key) {
-        <dl catDescriptionList>
-          <dt catDescriptionTerm>Обчислено</dt>
-          <dd catDescriptionDetails class="tabular-nums">{{ r.valueText }} {{ r.errorText }}</dd>
-          <dt catDescriptionTerm>Істинне значення</dt>
-          <dd catDescriptionDetails class="tabular-nums">{{ r.expectedText }}</dd>
-          <dt catDescriptionTerm>Відхилення від істинного</dt>
-          <dd catDescriptionDetails class="tabular-nums">{{ r.deviationText }}</dd>
-        </dl>
-        @if (r.inside !== null) {
-          <p class="mt-4 text-sm/6" [class]="r.inside ? 'text-emerald-700' : 'text-amber-700'">
-            {{
-              r.inside
-                ? 'Істинне значення лежить у межах довірчого інтервалу.'
-                : 'Істинне значення поза довірчим інтервалом: перевірте відліки або зробіть більше дослідів.'
-            }}
-          </p>
-        }
+      @for (c of checks(); track c.key) {
+        <p class="text-sm/6 font-medium text-zinc-950 dark:text-white">{{ c.label }}</p>
+        <p
+          class="mt-1 text-sm/6"
+          [class]="c.ok === true ? 'text-emerald-700 dark:text-emerald-400' : c.ok === false ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-600 dark:text-zinc-400'"
+        >
+          {{ c.text }}
+        </p>
       }
     </div>
     <div catDialogActions>

@@ -5,12 +5,30 @@ import type { Unit } from '../core/units';
 /** Named numbers, always in SI. */
 export type Values<K extends string> = Readonly<Record<K, number>>;
 
-export type Domain = 'electric';
+export type TransferDomain = 'pneumatic' | 'signal' | 'mount';
+export type Domain = 'electric' | TransferDomain;
 
-export interface PortSpec {
-  readonly domain: Domain;
+/** A terminal joined to others by wires. */
+export interface ElectricPortSpec {
+  readonly domain: 'electric';
   readonly label?: string;
+  /** The source's own pole; wires on it are drawn red (positive) or blue (negative). */
+  readonly polarity?: 'positive' | 'negative';
 }
+
+/**
+ * A port whose connection carries one quantity: a hose fitting (tube, gauge pressure), a jack or plug
+ * (cable, sensor signal), a mounting point (mount, what the mounted device sees there). The device either
+ * sets the quantity (`source`: one of its readings) or feels it (`sink`: one of its inputs).
+ */
+export interface TransferPortSpec {
+  readonly domain: TransferDomain;
+  readonly label?: string;
+  readonly source?: string;
+  readonly sink?: string;
+}
+
+export type PortSpec = ElectricPortSpec | TransferPortSpec;
 
 /** `default`, `min`, `max` are expressed in `unit`. */
 export interface ParamSpec {
@@ -88,12 +106,19 @@ export interface RuleContext<P extends string, R extends string> {
   emit(type: string, message: string, severity?: EventSeverity): void;
   setParam(key: P, value: number): void;
   readonly rng: Rng;
+  /** Buttons pressed since the previous step (see `DeviceDefinition.actions`). */
+  readonly actions: ReadonlySet<string>;
 }
 
 export interface Dynamics<P extends string, C extends string, R extends string, S extends string> {
   initial(x: DeviceCtx<P, C>): Values<S>;
   derivative(s: Values<S>, x: DeviceCtx<P, C>, r: Values<R>): Values<S>;
   constrain?(s: Values<S>, x: DeviceCtx<P, C>, r: Values<R>): Values<S>;
+}
+
+/** A push button: it has no position, it only tells `rules` it was pressed. */
+export interface ActionSpec {
+  readonly label: string;
 }
 
 export interface DeviceDefinition<
@@ -105,18 +130,30 @@ export interface DeviceDefinition<
   readonly type: string;
   readonly title: string;
   readonly ports: Readonly<Record<string, PortSpec>>;
+  /**
+   * Groups of ports joined by an ideal contact (a key, a selector): it only connects or breaks,
+   * it does not change the potential, so wires on these ports are drawn as one node.
+   */
+  readonly bridges?: readonly (readonly string[])[];
   readonly params: Readonly<Record<P, ParamSpec>>;
   controls?(p: Values<P>): Readonly<Record<C, ControlSpec>>;
+  readonly actions?: Readonly<Record<string, ActionSpec>>;
   readonly readings?: Readonly<Record<R, ReadingSpec>>;
   readonly inputs?: readonly string[];
   readonly dynamics?: Dynamics<P, C, R, S>;
   electric?(ctx: StampContext, x: DeviceCtx<P, C>): void;
   observe?(ctx: ObserveContext, x: DeviceCtx<P, C>): Values<R>;
   /**
-   * Actual control values with errors enabled (contact play etc.). Drawn again each time
-   * a control of the device changes, and kept until the next change.
+   * Readings that follow from the state or the memory (a pendulum's angle, a timer's display), merged
+   * over `observe`. Refreshed after the dynamics, so links carry them at once, and again after the rules.
    */
-  perturb?(x: DeviceCtx<P, C>, rng: Rng): Partial<Values<C>>;
+  output?(s: Values<S>, x: DeviceCtx<P, C>): Partial<Values<R>>;
+  /**
+   * Actual control values with errors enabled (contact play etc.). Called each time a control of the
+   * device changes, with that control's key in `changed` (undefined: draw them all). Only the returned
+   * keys are drawn again; the others keep their actual values.
+   */
+  perturb?(x: DeviceCtx<P, C>, rng: Rng, changed?: C): Partial<Values<C>>;
   /** Readings as shown by a real instrument (noise, readout resolution). */
   measure?(r: Values<R>, x: DeviceCtx<P, C>, rng: Rng): Values<R>;
   rules?(ctx: RuleContext<P, R>, x: DeviceCtx<P, C>): void;

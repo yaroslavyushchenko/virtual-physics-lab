@@ -77,11 +77,7 @@ export const galvanometer = defineDevice({
 
     const over = Math.abs(r.readings.current) > p.overloadCurrent;
     if (over && !r.memory['overloaded']) {
-      r.emit(
-        'galvanometerOverload',
-        'Струм через гальванометр перевищує допустимий. Збільште додатковий опір.',
-        'danger',
-      );
+      r.emit('galvanometerOverload', 'Струм перевищує допустимий, стрілка зашкалює.', 'danger');
     }
     r.memory['overloaded'] = over ? 1 : 0;
   },

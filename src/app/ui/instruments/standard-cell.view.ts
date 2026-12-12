@@ -10,7 +10,7 @@ import type { InstrumentView } from './view-registry';
   imports: [LabCellCase],
   host: { overflow: 'visible' },
   template: `
-    <svg:g labCellCase [device]="device()" title="Нормальний" [line1]="emf()" [line2]="'I ≤ ' + safe()">
+    <svg:g labCellCase [device]="device()" [title]="'Нормальний|елемент|Вестона'" [line1]="emf()" [line2]="'I ≤ ' + safe()">
       <svg:path
         d="M28 50 v44 a6 6 0 0 0 12 0 v-24 h14 v24 a6 6 0 0 0 12 0 v-44"
         fill="none"

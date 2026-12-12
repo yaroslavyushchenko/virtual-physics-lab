@@ -9,6 +9,7 @@ export const selectorSwitch = defineDevice({
     '1': { domain: 'electric' },
     '2': { domain: 'electric' },
   },
+  bridges: [['common', '1', '2']],
   params: {},
   controls: () => ({
     position: {

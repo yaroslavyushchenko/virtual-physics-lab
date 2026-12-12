@@ -1,8 +1,15 @@
+export interface StudentAnswer {
+  readonly value: number | null;
+  readonly error: number | null;
+}
+
 /** What is kept for one variant of a lab between page loads. All numbers in SI. */
 export interface SavedVariant {
   readonly trials: number;
   readonly journal: Readonly<Record<string, readonly (number | null)[]>>;
   readonly controls: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** The student's own results: value and absolute error per answer, SI. */
+  readonly answers?: Readonly<Record<string, StudentAnswer>>;
   readonly savedAt: number;
 }
 

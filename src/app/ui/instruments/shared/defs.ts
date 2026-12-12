@@ -52,6 +52,18 @@ import { Component } from '@angular/core';
       <svg:stop offset="0.5" stop-color="#f3f4f6" />
       <svg:stop offset="1" stop-color="#9ca3af" />
     </svg:linearGradient>
+    <svg:linearGradient id="lab-steel-rod" x1="0" y1="0" x2="1" y2="0">
+      <svg:stop offset="0" stop-color="#57534e" />
+      <svg:stop offset="0.35" stop-color="#e7e5e4" />
+      <svg:stop offset="0.6" stop-color="#a8a29e" />
+      <svg:stop offset="1" stop-color="#44403c" />
+    </svg:linearGradient>
+    <svg:linearGradient id="lab-bronze" x1="0" y1="0" x2="1" y2="0">
+      <svg:stop offset="0" stop-color="#6b4518" />
+      <svg:stop offset="0.35" stop-color="#e0b46a" />
+      <svg:stop offset="0.65" stop-color="#b07a32" />
+      <svg:stop offset="1" stop-color="#5a3a12" />
+    </svg:linearGradient>
     <svg:linearGradient id="lab-glass" x1="0" y1="0" x2="0" y2="1">
       <svg:stop offset="0" stop-color="#ffffff" stop-opacity="0.45" />
       <svg:stop offset="1" stop-color="#ffffff" stop-opacity="0" />

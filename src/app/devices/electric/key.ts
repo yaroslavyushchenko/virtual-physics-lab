@@ -4,6 +4,7 @@ export const key = defineDevice({
   type: 'key',
   title: 'Ключ',
   ports: { a: { domain: 'electric' }, b: { domain: 'electric' } },
+  bridges: [['a', 'b']],
   params: {},
   controls: () => ({
     closed: {

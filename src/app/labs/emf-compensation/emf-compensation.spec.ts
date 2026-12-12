@@ -1,6 +1,7 @@
 import '../../devices';
-import { resistanceControls } from '../../devices/electric/resistance-box';
+import { rangeLabel, resistanceControls, resistanceRanges } from '../../devices/electric/resistance-box';
 import { LabRuntime, type Overrides } from '../../engine';
+import { wireColors } from '../../ui/bench/wire-colors';
 import { emfCompensationLab } from './emf-compensation.lab';
 import { balancePosition, galvanometerCurrent, thevenin, type WorkingCircuit } from './theory';
 
@@ -157,17 +158,6 @@ describe('EMF by compensation', () => {
     expect(snap.devices['En']!.params['emf']).toBeCloseTo(1.0183, 10);
   });
 
-  it('hints follow the switches', () => {
-    const { rt } = setup(1);
-    rt.setControl('K1', 'closed', 0);
-    expect(rt.hints()[0]).toContain('K₁');
-    rt.setControl('K1', 'closed', 1);
-    expect(rt.hints()[0]).toContain('Eₙ');
-    expect(rt.hints().join(' ')).not.toMatch(/l\* ≈/);
-  });
-});
-
-describe('Element protection', () => {
   it('R_d = 0 far from balance damages the standard cell within a second', () => {
     const { rt, current } = setup(1);
     current(0.25, 0);
@@ -307,5 +297,62 @@ describe('Instrument errors', () => {
     expect(a).toEqual(run());
     for (const v of a) expect(Math.abs(v / 1e-6 - Math.round(v / 1e-6))).toBeLessThan(1e-6);
     expect(new Set(a).size).toBeGreaterThan(1);
+  });
+});
+
+describe('resistance box ranges come from its parameters', () => {
+  it('lists every decade between rangeMin and rangeMax', () => {
+    expect(resistanceRanges({ rangeMin: 10, rangeMax: 1e4 })).toEqual([10, 100, 1e3, 1e4]);
+    expect(rangeLabel(1e4)).toEqual({ value: 1e4, unit: 'кОм', factor: '×10' });
+  });
+
+  it('picks the lowest range that reaches the target for a given slider scale', () => {
+    expect(resistanceControls(250, { rangeMin: 1, rangeMax: 1e3, scaleMax: 100 })).toEqual({ range: 10, value: 25 });
+  });
+});
+
+describe('runtime robustness', () => {
+  it('a negative time step leaves the state finite', () => {
+    const rt = new LabRuntime(emfCompensationLab, { seed: 42, noise: true });
+    rt.setControl('K1', 'closed', 1);
+    const snap = rt.step(-0.02);
+    expect(Number.isFinite(snap.devices['E']!.params['emf']!)).toBe(true);
+    expect(Number.isFinite(rt.step(0.02).devices['G']!.state['theta']!)).toBe(true);
+  });
+});
+
+describe('wire colours follow the nodes', () => {
+  const colors = wireColors(emfCompensationLab);
+  const at = (address: string) => colors[emfCompensationLab.wires.findIndex((w) => w.includes(address))]!;
+
+  it('a key does not change the colour: E+ and A are one red node', () => {
+    expect(at('E.+')).toBe(at('AB.A'));
+    expect(at('E.+')).toBe('#dc2626');
+  });
+
+  it('negative poles are blue, the selector joins its three contacts', () => {
+    expect(at('E.-')).toBe('#2563eb');
+    expect(at('En.-')).toBe(at('Ex.-'));
+    expect(at('En.-')).toBe(at('G.+'));
+    expect(['#2563eb', '#0891b2', '#4338ca']).toContain(at('En.-'));
+  });
+
+  it('wires behind a resistance are neither red nor blue', () => {
+    for (const a of ['G.-', 'AB.slider']) expect(['#dc2626', '#ea580c', '#be123c', '#2563eb', '#0891b2', '#4338ca']).not.toContain(at(a));
+    expect(at('G.-')).not.toBe(at('AB.slider'));
+  });
+});
+
+describe('variant parameters look like passport values', () => {
+  it('random parameters are rounded to their step', () => {
+    for (const seed of [1, 42, 999]) {
+      const rt = new LabRuntime(emfCompensationLab, { seed, noise: false });
+      const p = rt.snapshot().devices;
+      const onGrid = (v: number, step: number) => Math.abs(v / step - Math.round(v / step)) < 1e-6;
+      expect(onGrid(p['E']!.params['emf']!, 0.01)).toBe(true);
+      expect(onGrid(p['AB']!.params['R']!, 0.01)).toBe(true);
+      expect(onGrid(p['En']!.params['r']!, 0.1)).toBe(true);
+      expect(String(p['E']!.params['emf']).length).toBeLessThanOrEqual(4);
+    }
   });
 });

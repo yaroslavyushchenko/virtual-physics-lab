@@ -1,19 +1,31 @@
 import { DestroyRef, inject, Injectable, signal } from '@angular/core';
 import {
+  getDevice,
   LabRuntime,
-  type AnswerResult,
   type AnyLab,
   type ContinuousControl,
   type ControlSpec,
   type JournalSeries,
+  type EventSeverity,
   type LabEvent,
   type Snapshot,
 } from '../../engine';
-import { labStorage, type SavedVariant } from './lab-storage';
+import { labStorage, type SavedVariant, type StudentAnswer } from './lab-storage';
 
 const MAX_FRAME_DT = 0.05;
 /** Controls are written to storage at most this often while the student is working. */
 const SAVE_INTERVAL_MS = 1000;
+/** How long a notice stays on screen. */
+const NOTICE_MS = 8000;
+
+/** A lab event as the student sees it: one per device and event type, gone after a few seconds. */
+export interface Notice {
+  readonly id: number;
+  readonly key: string;
+  readonly title: string;
+  readonly message: string;
+  readonly severity: EventSeverity;
+}
 
 /** Wraps LabRuntime in signals and drives simulated time with requestAnimationFrame. */
 @Injectable()
@@ -23,16 +35,19 @@ export class LabSession {
   private lastTime = 0;
   private dirty = false;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private noticeId = 0;
+  /** Whether the student's work is kept in storage (off for device previews). */
+  private persist = true;
+  private readonly noticeTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   readonly lab = signal<AnyLab | null>(null);
   readonly seed = signal(1);
   readonly snapshot = signal<Snapshot | null>(null);
-  readonly events = signal<readonly LabEvent[]>([]);
+  readonly notices = signal<readonly Notice[]>([]);
   readonly series = signal<readonly JournalSeries[]>([]);
   readonly trials = signal(0);
-  readonly results = signal<readonly AnswerResult[]>([]);
-  readonly hints = signal<readonly string[]>([]);
-  readonly measurement = signal<Snapshot | null>(null);
+  /** Results the student worked out by hand, keyed like the lab's answers. */
+  readonly answers = signal<Readonly<Record<string, StudentAnswer>>>({});
   /** Snapshot refreshed only on start and on events: for data that rarely changes (passport). */
   readonly passportSnapshot = signal<Snapshot | null>(null);
   readonly noise = signal(true);
@@ -42,12 +57,14 @@ export class LabSession {
     inject(DestroyRef).onDestroy(() => {
       cancelAnimationFrame(this.frame);
       this.flush();
+      this.clearNotices();
     });
   }
 
-  start(lab: AnyLab, seed: number): void {
+  start(lab: AnyLab, seed: number, options: { persist?: boolean } = {}): void {
     cancelAnimationFrame(this.frame);
     this.flush();
+    this.persist = options.persist ?? true;
     try {
       this.runtime = new LabRuntime(lab, { seed, noise: this.noise() });
       this.error.set(null);
@@ -56,17 +73,18 @@ export class LabSession {
       this.error.set(e instanceof Error ? e.message : String(e));
       return;
     }
-    this.restore(lab.id, seed);
-    labStorage.saveLastSeed(lab.id, seed);
+    this.answers.set({});
+    if (this.persist) {
+      this.restore(lab.id, seed);
+      labStorage.saveLastSeed(lab.id, seed);
+    }
     this.lab.set(lab);
     this.seed.set(seed);
-    this.events.set([]);
-    this.measurement.set(null);
+    this.clearNotices();
     this.syncJournal();
     const snap = this.runtime.compute();
     this.snapshot.set(snap);
     this.passportSnapshot.set(snap);
-    this.hints.set(this.runtime.hints());
     this.lastTime = performance.now();
     this.frame = requestAnimationFrame((t) => this.tick(t));
   }
@@ -93,13 +111,35 @@ export class LabSession {
     this.markDirty();
   }
 
+  /** A device button; the press is handled on the next frame. */
+  press(deviceId: string, action: string): void {
+    this.rt().press(deviceId, action);
+  }
+
   nudge(deviceId: string, key: string, direction: 1 | -1, size: 'coarse' | 'fine'): void {
     this.rt().nudge(deviceId, key, direction, size);
     this.markDirty();
   }
 
-  measure(): void {
-    this.measurement.set(this.rt().measure());
+  /** `value` in SI; null clears the field. */
+  setAnswer(key: string, field: keyof StudentAnswer, value: number | null): void {
+    const prev = this.answers()[key] ?? { value: null, error: null };
+    this.answers.update((a) => ({ ...a, [key]: { ...prev, [field]: value } }));
+    this.save();
+  }
+
+  /**
+   * Compares the student's result with the true value of the variant without revealing it:
+   * whether the true value lies in value ± error, and how far the value is from it, relative.
+   */
+  check(key: string): { inside: boolean | null; deviation: number } | null {
+    const answer = this.answers()[key];
+    const expected = this.rt()
+      .results()
+      .find((r) => r.key === key)?.expected;
+    if (!answer || answer.value === null || expected === null || expected === undefined || expected === 0) return null;
+    const miss = Math.abs(answer.value - expected);
+    return { inside: answer.error === null ? null : miss <= answer.error, deviation: miss / Math.abs(expected) };
   }
 
   /** `value` in SI; null clears the cell. */
@@ -132,7 +172,6 @@ export class LabSession {
     const rt = this.rt();
     this.series.set(rt.series());
     this.trials.set(rt.trials);
-    this.results.set(rt.results());
   }
 
   private restore(labId: string, seed: number): void {
@@ -146,6 +185,7 @@ export class LabSession {
           if (key in rt.journal) rt.record(key, i, v);
         });
       }
+      if (saved.answers) this.answers.set(saved.answers);
       for (const [deviceId, controls] of Object.entries(saved.controls)) {
         for (const [key, value] of Object.entries(controls)) rt.setControl(deviceId, key, value);
       }
@@ -171,16 +211,44 @@ export class LabSession {
   private save(): void {
     const rt = this.runtime;
     const lab = this.lab();
-    if (!rt || !lab || lab.id !== rt.lab.id) return;
     this.dirty = false;
+    if (!this.persist || !rt || !lab || lab.id !== rt.lab.id) return;
     const snap = rt.snapshot();
     const data: SavedVariant = {
       trials: rt.trials,
       journal: Object.fromEntries(Object.entries(rt.journal).map(([k, row]) => [k, [...row]])),
       controls: Object.fromEntries(Object.values(snap.devices).map((d) => [d.id, { ...d.controls }])),
+      answers: this.answers(),
       savedAt: Date.now(),
     };
     labStorage.saveVariant(lab.id, this.seed(), data);
+  }
+
+  dismiss(key: string): void {
+    clearTimeout(this.noticeTimers.get(key));
+    this.noticeTimers.delete(key);
+    this.notices.update((list) => list.filter((n) => n.key !== key));
+  }
+
+  /** A repeat of a notice already on screen moves it to the top and restarts its timer. */
+  private notify(e: LabEvent, snap: Snapshot): void {
+    const key = `${e.deviceId}:${e.type}`;
+    const device = snap.devices[e.deviceId];
+    const typeTitle = device && getDevice(device.type).title;
+    const title = !device ? e.deviceId : device.label === typeTitle ? typeTitle : `${typeTitle} ${device.label.replace('_', '')}`;
+    const notice: Notice = { id: ++this.noticeId, key, title, message: e.message, severity: e.severity };
+    this.notices.update((list) => [notice, ...list.filter((n) => n.key !== key)]);
+    clearTimeout(this.noticeTimers.get(key));
+    this.noticeTimers.set(
+      key,
+      setTimeout(() => this.dismiss(key), NOTICE_MS),
+    );
+  }
+
+  private clearNotices(): void {
+    for (const t of this.noticeTimers.values()) clearTimeout(t);
+    this.noticeTimers.clear();
+    this.notices.set([]);
   }
 
   private rt(): LabRuntime {
@@ -191,16 +259,15 @@ export class LabSession {
   private tick(now: number): void {
     const rt = this.runtime;
     if (!rt) return;
-    const dt = Math.min((now - this.lastTime) / 1000, MAX_FRAME_DT);
+    // The first frame's timestamp can precede the performance.now() taken in start(): never step backwards.
+    const dt = Math.max(0, Math.min((now - this.lastTime) / 1000, MAX_FRAME_DT));
     this.lastTime = now;
     const snap = rt.step(dt);
     this.snapshot.set(snap);
     if (snap.events.length > 0) {
-      this.events.update((list) => [...snap.events, ...list]);
+      for (const e of snap.events) this.notify(e, snap);
       this.passportSnapshot.set(snap);
     }
-    const hints = rt.hints();
-    if (hints.join('\n') !== this.hints().join('\n')) this.hints.set(hints);
     this.frame = requestAnimationFrame((t) => this.tick(t));
   }
 }

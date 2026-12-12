@@ -7,6 +7,10 @@ import { getDevice } from '../device/registry';
 import type { AnyDevice, ControlSpec, DeviceCtx, ObserveContext, StampContext } from '../device/types';
 import { solveCircuit, type CircuitDescription } from '../domains/electric/mna';
 import { buildNetlist, parseAddress, type Netlist } from '../domains/electric/netlist';
+import { buildMounts } from '../domains/mount/mounts';
+import { buildTubes } from '../domains/pneumatic/tubes';
+import { buildCables } from '../domains/signal/cables';
+import type { Transfer } from '../domains/transfer';
 import type { AnyLab, ParamReader } from './types';
 import { propagateError, seriesStats, type SeriesStats } from './stats';
 import { generateVariant, paramReader, type Overrides, type Variant } from './variant';
@@ -72,6 +76,8 @@ interface Instance {
   state: Num;
   readings: Num;
   shown: Num;
+  /** Buttons pressed since the last step. */
+  readonly pressed: Set<string>;
 }
 
 export class LabRuntime {
@@ -82,6 +88,8 @@ export class LabRuntime {
   readonly journal: Record<string, (number | null)[]> = {};
 
   private readonly instances = new Map<string, Instance>();
+  /** Quantities carried by the lab's tubes, cables and mounts. */
+  private readonly transfers: readonly Transfer[];
   private readonly rng: Rng;
   private noise: boolean;
   private t = 0;
@@ -107,7 +115,12 @@ export class LabRuntime {
     for (const key of Object.keys(lab.journal)) this.journal[key] = Array.from({ length: rows }, () => null);
 
     this.netlist = buildNetlist(defs, lab.wires);
-    this.validateLinks();
+    this.transfers = [
+      ...buildTubes(defs, lab.tubes ?? []),
+      ...buildCables(defs, lab.cables ?? []),
+      ...buildMounts(defs, lab.mounts ?? []),
+    ];
+    this.validateTransfers();
     this.last = this.compute();
   }
 
@@ -122,6 +135,13 @@ export class LabRuntime {
   setNoise(enabled: boolean): void {
     this.noise = enabled;
     for (const inst of this.instances.values()) this.settle(inst);
+  }
+
+  /** Presses a device button; its rules see it on the next step. */
+  press(deviceId: string, action: string): void {
+    const inst = this.instance(deviceId);
+    if (!inst.def.actions?.[action]) throw new Error(`Device ${deviceId} has no button "${action}"`);
+    inst.pressed.add(action);
   }
 
   /** Nominal (passport) variant parameters, unaffected by drift. */
@@ -154,7 +174,7 @@ export class LabRuntime {
       }
       inst.c[key] = value;
     }
-    this.settle(inst);
+    this.settle(inst, key);
   }
 
   nudge(deviceId: string, key: string, direction: 1 | -1, size: 'coarse' | 'fine'): void {
@@ -187,16 +207,24 @@ export class LabRuntime {
 
   /** Solve, integrate device dynamics, apply rules. Readings carry no readout noise. */
   step(dt: number): Snapshot {
+    // Time never runs backwards: a negative dt would feed √t-type noise with NaN.
+    dt = Math.max(0, dt);
     this.solve();
     for (const inst of this.instances.values()) inst.shown = inst.readings;
-    for (const inst of this.instances.values()) this.advance(inst, dt);
+    for (const inst of this.instances.values()) {
+      this.advance(inst, dt);
+      this.output(inst);
+    }
     this.t += dt;
+    // Rules see the inputs of this very instant (a photogate timing a pendulum); `observe` sees them a step later.
+    this.propagateTransfers();
 
     const events: LabEvent[] = [];
-    for (const inst of this.instances.values()) this.applyRules(inst, dt, events);
+    for (const inst of this.instances.values()) {
+      this.applyRules(inst, dt, events);
+      this.output(inst);
+    }
     this.log.push(...events);
-
-    this.propagateLinks();
     return (this.last = this.snapshot(events));
   }
 
@@ -268,13 +296,14 @@ export class LabRuntime {
     const means: Num = Object.fromEntries(series.map((s) => [s.key, s.stats?.mean ?? NaN]));
     const errors: Num = Object.fromEntries(series.map((s) => [s.key, s.stats?.total ?? 0]));
     return Object.entries(this.lab.answer).map(([key, spec]) => {
-      const f = (x: Readonly<Num>) => spec.formula(x, this.params);
+      const formula = spec.formula;
+      const f = formula && ((x: Readonly<Num>) => formula(x, this.params));
       return {
         key,
         label: spec.label,
         unit: spec.unit,
-        value: complete ? f(means) : null,
-        error: complete ? propagateError(f, means, errors) : null,
+        value: complete && f ? f(means) : null,
+        error: complete && f ? propagateError(f, means, errors) : null,
         expected: spec.expected ? spec.expected(this.params) : null,
       };
     });
@@ -324,9 +353,10 @@ export class LabRuntime {
       state: {},
       readings: {},
       shown: {},
+      pressed: new Set(),
     };
     this.settle(inst);
-    inst.state = { ...(def.dynamics?.initial(this.ctx(inst)) ?? {}) };
+    inst.state = { ...(def.dynamics?.initial(this.ctx(inst, inst.actual)) ?? {}) };
     return inst;
   }
 
@@ -340,13 +370,18 @@ export class LabRuntime {
     return { p: inst.p, c: controls, inputs: inst.inputs, memory: inst.memory, noise: this.noise };
   }
 
-  /** Draws the actual control values after a control change. */
-  private settle(inst: Instance): void {
-    const actual: Num = { ...inst.c };
-    if (this.noise && inst.def.perturb) {
-      for (const [k, v] of Object.entries(inst.def.perturb(this.ctx(inst), this.rng))) {
-        if (v !== undefined) actual[k] = v;
-      }
+  /**
+   * Draws the actual control values after `changed` changed (undefined: all of them). A control the device
+   * does not draw again keeps its previous actual value, or the nominal one with errors off.
+   */
+  private settle(inst: Instance, changed?: string): void {
+    if (!this.noise || !inst.def.perturb) {
+      inst.actual = { ...inst.c };
+      return;
+    }
+    const actual: Num = changed === undefined ? { ...inst.c } : { ...inst.actual, [changed]: inst.c[changed]! };
+    for (const [k, v] of Object.entries(inst.def.perturb(this.ctx(inst), this.rng, changed))) {
+      if (v !== undefined) actual[k] = v;
     }
     inst.actual = actual;
   }
@@ -404,13 +439,24 @@ export class LabRuntime {
       };
       inst.readings = { ...inst.def.observe(ctx, this.ctx(inst, controls.get(inst.id))) };
     }
+    for (const inst of this.instances.values()) this.output(inst);
+  }
+
+  private output(inst: Instance): void {
+    const out = inst.def.output;
+    if (!out) return;
+    const readings: Num = { ...inst.readings };
+    for (const [k, v] of Object.entries(out(inst.state, this.ctx(inst, this.effectiveControls(inst))))) {
+      if (v !== undefined) readings[k] = v;
+    }
+    inst.readings = readings;
   }
 
   private advance(inst: Instance, dt: number): void {
     const dyn = inst.def.dynamics;
     if (!dyn || dt <= 0) return;
     const keys = Object.keys(inst.state);
-    const x = this.ctx(inst);
+    const x = this.ctx(inst, this.effectiveControls(inst));
     const toObj = (y: readonly number[]): Num => Object.fromEntries(keys.map((k, i) => [k, y[i]!]));
     const toArr = (s: Readonly<Num>): number[] => keys.map((k) => s[k]!);
     const constrain = dyn.constrain;
@@ -440,27 +486,29 @@ export class LabRuntime {
           inst.p[key] = value;
         },
         rng: this.rng,
+        actions: new Set(inst.pressed),
       },
-      this.ctx(inst),
+      this.ctx(inst, this.effectiveControls(inst)),
     );
+    inst.pressed.clear();
   }
 
-  private validateLinks(): void {
-    for (const [from, to] of this.lab.links ?? []) {
+  private validateTransfers(): void {
+    for (const [from, to] of this.transfers) {
       const src = parseAddress(from);
       const dst = parseAddress(to);
       if (!(src.portId in (this.instance(src.deviceId).def.readings ?? {}))) {
-        throw new Error(`Link ${from} → ${to}: ${src.deviceId} has no reading "${src.portId}"`);
+        throw new Error(`${from} → ${to}: ${src.deviceId} has no reading "${src.portId}"`);
       }
       if (!(this.instance(dst.deviceId).def.inputs ?? []).includes(dst.portId)) {
-        throw new Error(`Link ${from} → ${to}: ${dst.deviceId} has no input "${dst.portId}"`);
+        throw new Error(`${from} → ${to}: ${dst.deviceId} has no input "${dst.portId}"`);
       }
     }
   }
 
-  /** Signals arrive with a one-step delay. */
-  private propagateLinks(): void {
-    for (const [from, to] of this.lab.links ?? []) {
+  /** Carried values arrive with a one-step delay. */
+  private propagateTransfers(): void {
+    for (const [from, to] of this.transfers) {
       const src = parseAddress(from);
       const dst = parseAddress(to);
       this.instance(dst.deviceId).inputs[dst.portId] = this.instance(src.deviceId).readings[src.portId] ?? 0;
