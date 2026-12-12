@@ -11,6 +11,7 @@ npm run build
 ```
 
 Architecture and how to add labs/devices: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The rules every device and lab follows (a device knows nothing about the lab): [docs/PRINCIPLES.md](docs/PRINCIPLES.md).
 
 The UI uses components ported from Catalyst (Tailwind Plus, commercial license) in
 `src/app/ui/catalyst`. They are part of this application only and must not be redistributed separately.

@@ -1,4 +1,4 @@
-import type { LabEvent } from '../core/events';
+import type { FaultEvent, LabEvent } from '../core/events';
 import { clamp } from '../core/noise';
 import { integrate } from '../core/rk4';
 import { createRng, type Rng } from '../core/rng';
@@ -17,6 +17,15 @@ import { generateVariant, paramReader, type Overrides, type Variant } from './va
 
 type Num = Record<string, number>;
 
+/** Longest simulated time between two checks of the devices' rules, s. */
+const MAX_SUBSTEP = 1e-3;
+
+/** A device out of service: which critical fault broke it and when. It stays broken until replaced. */
+export interface Breakdown {
+  readonly code: string;
+  readonly since: number;
+}
+
 /** All numbers in SI. */
 export interface DeviceSnapshot {
   readonly id: string;
@@ -29,6 +38,15 @@ export interface DeviceSnapshot {
   /** Readings with instrument errors after `measure()`, otherwise equal to `readings`. */
   readonly shown: Readonly<Num>;
   readonly state: Readonly<Num>;
+  /** Port captions: the lab's `portLabels` over the device's own port labels. */
+  readonly portLabels: Readonly<Record<string, string>>;
+  /** Warning faults active right now. */
+  readonly warnings: readonly string[];
+  readonly breakdown: Breakdown | null;
+  /** How many times this device has been replaced after a breakdown. */
+  readonly replaced: number;
+  /** Simulated time of the last replacement, null if never. */
+  readonly replacedAt: number | null;
 }
 
 export interface Snapshot {
@@ -36,6 +54,8 @@ export interface Snapshot {
   readonly devices: Readonly<Record<string, DeviceSnapshot>>;
   /** Events raised during this step. */
   readonly events: readonly LabEvent[];
+  /** Faults raised, devices broken and replaced during this step. */
+  readonly faults: readonly FaultEvent[];
 }
 
 export interface AnswerResult {
@@ -67,9 +87,10 @@ interface Instance {
   readonly label: string;
   readonly def: AnyDevice;
   readonly hidden: ReadonlySet<string>;
-  readonly p: Num;
+  readonly portLabels: Readonly<Record<string, string>>;
+  p: Num;
   readonly c: Num;
-  readonly memory: Num;
+  memory: Num;
   readonly inputs: Num;
   /** Controls as they really act (after `perturb`), used while errors are enabled. */
   actual: Num;
@@ -78,6 +99,12 @@ interface Instance {
   shown: Num;
   /** Buttons pressed since the last step. */
   readonly pressed: Set<string>;
+  warnings: ReadonlySet<string>;
+  breakdown: Breakdown | null;
+  /** The student asked for a fresh device; it takes the broken one's place at the next substep. */
+  replacing: boolean;
+  replaced: number;
+  replacedAt: number | null;
 }
 
 export class LabRuntime {
@@ -108,7 +135,7 @@ export class LabRuntime {
       if (id.includes('.')) throw new Error(`Device id "${id}" must not contain a dot`);
       const def = getDevice(entry.type);
       defs.set(id, def);
-      this.instances.set(id, this.createInstance(id, def, entry.label, entry.hidden, entry.controls));
+      this.instances.set(id, this.createInstance(id, def, entry));
     }
 
     const rows = lab.trials?.default ?? 1;
@@ -137,11 +164,20 @@ export class LabRuntime {
     for (const inst of this.instances.values()) this.settle(inst);
   }
 
-  /** Presses a device button; its rules see it on the next step. */
+  /** Presses a device button; its rules see it on the next step. A broken device ignores it. */
   press(deviceId: string, action: string): void {
     const inst = this.instance(deviceId);
     if (!inst.def.actions?.[action]) throw new Error(`Device ${deviceId} has no button "${action}"`);
-    inst.pressed.add(action);
+    if (!inst.breakdown) inst.pressed.add(action);
+  }
+
+  /**
+   * Swaps a broken device for a fresh one of the same passport, at the next step. The controls stay where
+   * they are: if whatever broke the device is still there, the new one breaks too.
+   */
+  replace(deviceId: string): void {
+    const inst = this.instance(deviceId);
+    if (inst.breakdown) inst.replacing = true;
   }
 
   /** Nominal (passport) variant parameters, unaffected by drift. */
@@ -202,13 +238,29 @@ export class LabRuntime {
   compute(): Snapshot {
     this.solve();
     for (const inst of this.instances.values()) inst.shown = inst.readings;
-    return (this.last = this.snapshot([]));
+    return (this.last = this.snapshot([], []));
   }
 
-  /** Solve, integrate device dynamics, apply rules. Readings carry no readout noise. */
+  /**
+   * Solve, integrate device dynamics, apply rules. Readings carry no readout noise.
+   * A frame is split into substeps of at most MAX_SUBSTEP, so devices notice things shorter than a frame
+   * (a rod crossing a photogate's beam) however rarely the screen asks for a new state.
+   */
   step(dt: number): Snapshot {
     // Time never runs backwards: a negative dt would feed √t-type noise with NaN.
     dt = Math.max(0, dt);
+    const n = Math.max(1, Math.ceil(dt / MAX_SUBSTEP - 1e-9));
+    const events: LabEvent[] = [];
+    const faults: FaultEvent[] = [];
+    for (let i = 0; i < n; i++) this.substep(dt / n, events, faults);
+    this.log.push(...events);
+    return (this.last = this.snapshot(events, faults));
+  }
+
+  private substep(dt: number, events: LabEvent[], faults: FaultEvent[]): void {
+    for (const inst of this.instances.values()) {
+      if (inst.replacing) this.renew(inst, faults);
+    }
     this.solve();
     for (const inst of this.instances.values()) inst.shown = inst.readings;
     for (const inst of this.instances.values()) {
@@ -216,16 +268,12 @@ export class LabRuntime {
       this.output(inst);
     }
     this.t += dt;
-    // Rules see the inputs of this very instant (a photogate timing a pendulum); `observe` sees them a step later.
+    // Rules see the inputs of this very instant (a photogate timing a pendulum); `observe` sees them a substep later.
     this.propagateTransfers();
-
-    const events: LabEvent[] = [];
     for (const inst of this.instances.values()) {
-      this.applyRules(inst, dt, events);
+      this.applyRules(inst, dt, events, faults);
       this.output(inst);
     }
-    this.log.push(...events);
-    return (this.last = this.snapshot(events));
   }
 
   /** Take readings with readout errors (if enabled); time does not advance. */
@@ -235,10 +283,10 @@ export class LabRuntime {
       inst.shown =
         this.noise && inst.def.measure ? { ...inst.def.measure(inst.readings, this.ctx(inst), this.rng) } : inst.readings;
     }
-    return (this.last = this.snapshot([]));
+    return (this.last = this.snapshot([], []));
   }
 
-  snapshot(events: readonly LabEvent[] = this.last.events): Snapshot {
+  snapshot(events: readonly LabEvent[] = this.last.events, faults: readonly FaultEvent[] = this.last.faults): Snapshot {
     const devices: Record<string, DeviceSnapshot> = {};
     for (const inst of this.instances.values()) {
       const params: Num = {};
@@ -252,9 +300,14 @@ export class LabRuntime {
         readings: { ...inst.readings },
         shown: { ...inst.shown },
         state: { ...inst.state },
+        portLabels: inst.portLabels,
+        warnings: [...inst.warnings],
+        breakdown: inst.breakdown,
+        replaced: inst.replaced,
+        replacedAt: inst.replacedAt,
       };
     }
-    return { time: this.t, devices, events };
+    return { time: this.t, devices, events, faults };
   }
 
   get trials(): number {
@@ -322,13 +375,16 @@ export class LabRuntime {
     return v;
   }
 
-  private createInstance(
-    id: string,
-    def: AnyDevice,
-    label: string | undefined,
-    hidden: readonly string[] | undefined,
-    initialControls: Readonly<Record<string, number>> | undefined,
-  ): Instance {
+  private createInstance(id: string, def: AnyDevice, entry: AnyLab['devices'][string]): Instance {
+    const { label, hidden, controls: initialControls } = entry;
+    for (const port of Object.keys(entry.portLabels ?? {})) {
+      if (!(port in def.ports)) throw new Error(`Device ${id} (${def.type}) has no port "${port}"`);
+    }
+    const portLabels: Record<string, string> = {};
+    for (const [port, spec] of Object.entries(def.ports)) {
+      const caption = entry.portLabels?.[port] ?? spec.label;
+      if (caption !== undefined) portLabels[port] = caption;
+    }
     const p = { ...this.variant.values[id]! };
     const specs = def.controls?.(p) ?? {};
     for (const key of Object.keys(initialControls ?? {})) {
@@ -345,6 +401,7 @@ export class LabRuntime {
       label: label ?? id,
       def,
       hidden: new Set(hidden ?? []),
+      portLabels,
       p,
       c,
       memory: {},
@@ -354,6 +411,11 @@ export class LabRuntime {
       readings: {},
       shown: {},
       pressed: new Set(),
+      warnings: new Set(),
+      breakdown: null,
+      replacing: false,
+      replaced: 0,
+      replacedAt: null,
     };
     this.settle(inst);
     inst.state = { ...(def.dynamics?.initial(this.ctx(inst, inst.actual)) ?? {}) };
@@ -367,7 +429,14 @@ export class LabRuntime {
   }
 
   private ctx(inst: Instance, controls: Num = inst.c): DeviceCtx<string, string> {
-    return { p: inst.p, c: controls, inputs: inst.inputs, memory: inst.memory, noise: this.noise };
+    return {
+      p: inst.p,
+      c: controls,
+      inputs: inst.inputs,
+      memory: inst.memory,
+      noise: this.noise,
+      broken: inst.breakdown?.code ?? null,
+    };
   }
 
   /**
@@ -472,7 +541,28 @@ export class LabRuntime {
     );
   }
 
-  private applyRules(inst: Instance, dt: number, events: LabEvent[]): void {
+  /** A fresh device of the same passport takes the broken one's place; the knobs stay where the student left them. */
+  private renew(inst: Instance, faults: FaultEvent[]): void {
+    inst.p = { ...this.variant.values[inst.id]! };
+    inst.memory = {};
+    inst.breakdown = null;
+    inst.replacing = false;
+    inst.warnings = new Set();
+    inst.pressed.clear();
+    inst.replaced++;
+    inst.replacedAt = this.t;
+    this.settle(inst);
+    inst.state = { ...(inst.def.dynamics?.initial(this.ctx(inst, inst.actual)) ?? {}) };
+    faults.push({ deviceId: inst.id, code: 'replaced', phase: 'replaced', time: this.t });
+  }
+
+  /** A broken device has no rules to follow: it only waits to be replaced. */
+  private applyRules(inst: Instance, dt: number, events: LabEvent[], faults: FaultEvent[]): void {
+    if (inst.breakdown) {
+      inst.pressed.clear();
+      return;
+    }
+    const raised = new Set<string>();
     inst.def.rules?.(
       {
         dt,
@@ -485,12 +575,28 @@ export class LabRuntime {
           if (!(key in inst.p)) throw new Error(`Device ${inst.id} has no parameter "${key}"`);
           inst.p[key] = value;
         },
+        fault: (code) => {
+          const spec = inst.def.faults?.[code];
+          if (!spec) throw new Error(`Device ${inst.id} has no fault "${code}"`);
+          if (inst.breakdown) return;
+          if (spec.severity === 'warning') {
+            raised.add(code);
+            return;
+          }
+          inst.breakdown = { code, since: this.t };
+          faults.push({ deviceId: inst.id, code, phase: 'broken', time: this.t });
+        },
         rng: this.rng,
         actions: new Set(inst.pressed),
       },
       this.ctx(inst, this.effectiveControls(inst)),
     );
     inst.pressed.clear();
+    if (inst.breakdown) raised.clear();
+    for (const code of raised) {
+      if (!inst.warnings.has(code)) faults.push({ deviceId: inst.id, code, phase: 'raised', time: this.t });
+    }
+    inst.warnings = raised;
   }
 
   private validateTransfers(): void {

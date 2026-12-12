@@ -6,6 +6,7 @@ import { LabBench } from '../bench/bench';
 import { LabSession } from '../bench/lab-session';
 import { labStorage } from '../bench/lab-storage';
 import { LabSchematic } from '../schematic/schematic';
+import { LabFaults } from './lab-faults';
 import { LabNotices } from './lab-notices';
 import { CatButton } from '../catalyst/button';
 import { CatDialog, CatDialogActions, CatDialogBody, CatDialogDescription, CatDialogTitle } from '../catalyst/dialog';
@@ -31,6 +32,7 @@ type Tab = 'bench' | 'schematic' | 'passport' | 'about';
     LabBench,
     LabSchematic,
     LabNotices,
+    LabFaults,
     CatButton,
     CatDialog,
     CatDialogActions,

@@ -25,6 +25,11 @@ export interface DeviceEntry {
   readonly controls?: Readonly<Record<string, number>>;
   /** Parameters the student has to find out. */
   readonly hidden?: readonly string[];
+  /**
+   * Captions of ports in this scene ('до колби'), over the device's own neutral labels: only the lab
+   * knows what a port is connected to.
+   */
+  readonly portLabels?: Readonly<Record<string, string>>;
 }
 
 /** Reads a variant parameter by 'device.param' (SI). */
@@ -60,8 +65,6 @@ export interface Placement {
   readonly x: number;
   readonly y: number;
 }
-
-/** Directed signal link: 'source.reading' → 'target.input'. */
 
 export interface LabDefinition<J extends string = string, A extends string = string> {
   readonly id: string;

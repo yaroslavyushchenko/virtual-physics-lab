@@ -1,4 +1,4 @@
-import { DestroyRef, inject, Injectable, signal } from '@angular/core';
+import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
 import {
   getDevice,
   LabRuntime,
@@ -7,7 +7,7 @@ import {
   type ControlSpec,
   type JournalSeries,
   type EventSeverity,
-  type LabEvent,
+  type FaultEvent,
   type Snapshot,
 } from '../../engine';
 import { labStorage, type SavedVariant, type StudentAnswer } from './lab-storage';
@@ -26,6 +26,17 @@ export interface Notice {
   readonly message: string;
   readonly severity: EventSeverity;
 }
+
+/** A device fault as the student sees it: which device, what happened. */
+export interface FaultNotice {
+  readonly key: string;
+  readonly device: string;
+  readonly title: string;
+  readonly message: string;
+}
+
+/** A critical fault: the device broke and stays broken until the student replaces it. */
+export type Incident = FaultNotice;
 
 /** Wraps LabRuntime in signals and drives simulated time with requestAnimationFrame. */
 @Injectable()
@@ -52,6 +63,25 @@ export class LabSession {
   readonly passportSnapshot = signal<Snapshot | null>(null);
   readonly noise = signal(true);
   readonly error = signal<string | null>(null);
+  /** The latest breakdown, until the student closes its dialog. */
+  readonly incident = signal<Incident | null>(null);
+
+  /** Warnings active right now, across all devices: they last while the misuse lasts. */
+  readonly warnings = computed((): readonly FaultNotice[] => {
+    const snap = this.snapshot();
+    if (!snap) return [];
+    return Object.values(snap.devices).flatMap((d) =>
+      d.warnings.map((code) => {
+        const spec = getDevice(d.type).faults?.[code];
+        return {
+          key: `${d.id}:${code}`,
+          device: this.deviceTitle(d.id, snap),
+          title: spec?.title ?? code,
+          message: spec?.message ?? '',
+        };
+      }),
+    );
+  });
 
   constructor() {
     inject(DestroyRef).onDestroy(() => {
@@ -81,6 +111,7 @@ export class LabSession {
     this.lab.set(lab);
     this.seed.set(seed);
     this.clearNotices();
+    this.incident.set(null);
     this.syncJournal();
     const snap = this.runtime.compute();
     this.snapshot.set(snap);
@@ -109,6 +140,11 @@ export class LabSession {
   setControl(deviceId: string, key: string, value: number): void {
     this.rt().setControl(deviceId, key, value);
     this.markDirty();
+  }
+
+  /** Swaps a broken device for a fresh one on the next frame. */
+  replace(deviceId: string): void {
+    this.rt().replace(deviceId);
   }
 
   /** A device button; the press is handled on the next frame. */
@@ -230,13 +266,35 @@ export class LabSession {
     this.notices.update((list) => list.filter((n) => n.key !== key));
   }
 
+  /** The device's own name, with the lab's label when it differs ('Резистор R1'). */
+  private deviceTitle(deviceId: string, snap: Snapshot): string {
+    const device = snap.devices[deviceId];
+    if (!device) return deviceId;
+    const typeTitle = getDevice(device.type).title;
+    return device.label === typeTitle || device.label === '' ? typeTitle : `${typeTitle} ${device.label.replace('_', '')}`;
+  }
+
+  private onFault(f: FaultEvent, snap: Snapshot): void {
+    const device = snap.devices[f.deviceId];
+    if (!device) return;
+    if (f.phase === 'broken' && device.breakdown) {
+      const spec = getDevice(device.type).faults?.[f.code];
+      this.incident.set({
+        key: `${f.deviceId}:${f.code}`,
+        device: this.deviceTitle(f.deviceId, snap),
+        title: spec?.title ?? f.code,
+        message: spec?.message ?? '',
+      });
+    } else if (f.phase === 'replaced') {
+      this.notify(f.deviceId, 'replaced', 'Пошкоджений прилад замінено новим із тим самим паспортом.', 'info', snap);
+    }
+  }
+
   /** A repeat of a notice already on screen moves it to the top and restarts its timer. */
-  private notify(e: LabEvent, snap: Snapshot): void {
-    const key = `${e.deviceId}:${e.type}`;
-    const device = snap.devices[e.deviceId];
-    const typeTitle = device && getDevice(device.type).title;
-    const title = !device ? e.deviceId : device.label === typeTitle ? typeTitle : `${typeTitle} ${device.label.replace('_', '')}`;
-    const notice: Notice = { id: ++this.noticeId, key, title, message: e.message, severity: e.severity };
+  private notify(deviceId: string, type: string, message: string, severity: EventSeverity, snap: Snapshot): void {
+    const key = `${deviceId}:${type}`;
+    const title = this.deviceTitle(deviceId, snap);
+    const notice: Notice = { id: ++this.noticeId, key, title, message, severity };
     this.notices.update((list) => [notice, ...list.filter((n) => n.key !== key)]);
     clearTimeout(this.noticeTimers.get(key));
     this.noticeTimers.set(
@@ -260,12 +318,14 @@ export class LabSession {
     const rt = this.runtime;
     if (!rt) return;
     // The first frame's timestamp can precede the performance.now() taken in start(): never step backwards.
-    const dt = Math.max(0, Math.min((now - this.lastTime) / 1000, MAX_FRAME_DT));
+    // The bench stands still while the student reads about a breakdown: nothing else breaks meanwhile.
+    const dt = this.incident() ? 0 : Math.max(0, Math.min((now - this.lastTime) / 1000, MAX_FRAME_DT));
     this.lastTime = now;
     const snap = rt.step(dt);
     this.snapshot.set(snap);
-    if (snap.events.length > 0) {
-      for (const e of snap.events) this.notify(e, snap);
+    if (snap.events.length > 0 || snap.faults.length > 0) {
+      for (const e of snap.events) this.notify(e.deviceId, e.type, e.message, e.severity, snap);
+      for (const f of snap.faults) this.onFault(f, snap);
       this.passportSnapshot.set(snap);
     }
     this.frame = requestAnimationFrame((t) => this.tick(t));

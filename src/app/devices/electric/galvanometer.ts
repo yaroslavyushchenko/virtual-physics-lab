@@ -17,6 +17,8 @@ const REST_SPEED = 0.5;
  * With errors enabled the pivot has dry friction: a needle at rest does not move until the drive
  * differs from its position by more than `stiction`, and a moving needle stops anywhere within that band.
  * A small random tremor (vibration of the table, air currents) is added to the drive.
+ * Currents beyond `overloadCurrent` only pin the needle; a current above `burnoutCurrent` held for
+ * `burnoutTime` burns the coil out, and a burnt coil is an open circuit.
  */
 export const galvanometer = defineDevice({
   type: 'galvanometer',
@@ -27,6 +29,8 @@ export const galvanometer = defineDevice({
     sensitivity: { label: 'Чутливість', unit: 'div/mA', default: 100, min: 0 },
     fullScale: { label: 'Межа шкали', unit: 'div', default: 30, min: 0 },
     overloadCurrent: { label: 'Допустимий струм', unit: 'mA', default: 5, min: 0 },
+    burnoutCurrent: { label: 'Струм, що спалює рамку', unit: 'mA', default: 50, min: 0 },
+    burnoutTime: { label: 'Час до перегорання рамки', unit: 's', default: 1, min: 0 },
     noiseCurrent: { label: 'Шум показів (σ)', unit: 'mA', default: 0.0005, min: 0 },
     readoutResolution: { label: 'Ціна відліку', unit: 'mA', default: 0.001, min: 0 },
     frequency: { label: 'Власна частота стрілки', unit: 'Hz', default: 1.2, min: 0 },
@@ -34,15 +38,28 @@ export const galvanometer = defineDevice({
     stiction: { label: 'Поріг чутливості (тертя в опорах)', unit: 'div', default: 0.4, min: 0 },
     tremor: { label: 'Тремтіння стрілки (σ)', unit: 'div', default: 0.12, min: 0 },
   },
+  faults: {
+    overload: {
+      severity: 'warning',
+      title: 'Зашкалювання',
+      message: 'Струм перевищує допустимий, стрілка впирається в обмежувач. Зменште струм через гальванометр.',
+    },
+    burnout: {
+      severity: 'critical',
+      title: 'Рамка перегоріла',
+      message:
+        'Через рамку тривалий час ішов струм, у багато разів більший за допустимий. Тонкий дріт рамки перегорів, і коло гальванометра розірване.',
+    },
+  },
   readings: {
     current: { label: 'Струм', unit: 'A' },
     overScale: { label: 'Зашкалювання', unit: '' },
   },
-  electric(ctx, { p }) {
-    ctx.resistor(ctx.port('+'), ctx.port('-'), p.R);
+  electric(ctx, { p, broken }) {
+    ctx.resistor(ctx.port('+'), ctx.port('-'), broken ? Infinity : p.R);
   },
-  observe(ctx, { p }) {
-    const current = (ctx.voltage('+') - ctx.voltage('-')) / p.R;
+  observe(ctx, { p, broken }) {
+    const current = broken ? 0 : (ctx.voltage('+') - ctx.voltage('-')) / p.R;
     return { current, overScale: Math.abs(p.sensitivity * current) > p.fullScale ? 1 : 0 };
   },
   measure: (r, { p }, rng) => ({
@@ -75,10 +92,9 @@ export const galvanometer = defineDevice({
       ? prev - (prev * r.dt) / tau + p.tremor * Math.sqrt((2 * r.dt) / tau) * r.rng.gaussian()
       : 0;
 
-    const over = Math.abs(r.readings.current) > p.overloadCurrent;
-    if (over && !r.memory['overloaded']) {
-      r.emit('galvanometerOverload', 'Струм перевищує допустимий, стрілка зашкалює.', 'danger');
-    }
-    r.memory['overloaded'] = over ? 1 : 0;
+    const current = Math.abs(r.readings.current);
+    if (current > p.overloadCurrent) r.fault('overload');
+    r.memory['burning'] = current > p.burnoutCurrent ? (r.memory['burning'] ?? 0) + r.dt : 0;
+    if (r.memory['burning']! > p.burnoutTime) r.fault('burnout');
   },
 });

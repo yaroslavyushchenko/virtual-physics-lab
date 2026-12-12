@@ -2,6 +2,7 @@ import { Component, computed, inject, input, OnInit } from '@angular/core';
 import { defineLab, getDevice } from '../../engine';
 import { LabBench } from '../bench/bench';
 import { LabSession } from '../bench/lab-session';
+import { LabFaults } from '../lab-page/lab-faults';
 import { findView } from '../instruments/view-registry';
 
 /** Room around the instrument: some views draw a little past their size (handles, a centred fork). */
@@ -10,10 +11,10 @@ const PAD = 60;
 /** One device alone on a small bench, working: a scene with nothing but this device in it. */
 @Component({
   selector: 'device-preview',
-  imports: [LabBench],
+  imports: [LabBench, LabFaults],
   providers: [LabSession],
   host: { class: 'block h-80' },
-  template: `<lab-bench class="size-full" />`,
+  template: `<lab-bench class="size-full" /><lab-faults />`,
 })
 export class DevicePreview implements OnInit {
   readonly type = input.required<string>();

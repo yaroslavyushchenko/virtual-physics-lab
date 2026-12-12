@@ -2,9 +2,9 @@ import { defineDevice } from '../../engine';
 
 /**
  * Weston standard cell. Currents above `safeCurrent` wear it out: the excess charge
- * ∫ max(0, |I| − I_safe) dt accumulates, and once it passes `chargeLimit` the EMF shifts by `drift`.
- * With a large series resistance a student can search for balance safely; with R_d = 0
- * far from balance the cell is ruined within a second.
+ * ∫ max(0, |I| − I_safe) dt accumulates, and once it passes `chargeLimit` the cell is spoiled:
+ * its EMF shifts by `drift` until it is replaced. With a large series resistance the cell survives a long
+ * search for balance; drawing a large current ruins it within a second.
  */
 export const standardCell = defineDevice({
   type: 'standard-cell',
@@ -17,26 +17,26 @@ export const standardCell = defineDevice({
     chargeLimit: { label: 'Допустимий заряд понад норму', unit: 'mC', default: 20, min: 0 },
     drift: { label: 'Зсув ЕРС після пошкодження', unit: 'mV', default: -0.5 },
   },
+  faults: {
+    spoiled: {
+      severity: 'critical',
+      title: 'Елемент зіпсовано',
+      message:
+        'Через елемент тривалий час ішов струм, більший за допустимий. Він поляризувався, і його ЕРС більше не відповідає паспорту.',
+    },
+  },
   readings: {
     current: { label: 'Струм через елемент', unit: 'A' },
   },
-  electric(ctx, { p }) {
+  electric(ctx, { p, broken }) {
     const n = ctx.internal('n');
-    ctx.voltageSource(n, ctx.port('-'), p.emf, 'emf');
+    ctx.voltageSource(n, ctx.port('-'), broken ? p.emf + p.drift : p.emf, 'emf');
     ctx.resistor(n, ctx.port('+'), p.r);
   },
   observe: (ctx) => ({ current: -ctx.sourceCurrent('emf') }),
   rules(r, { p }) {
-    if (r.memory['damaged']) return;
     const excess = Math.max(0, Math.abs(r.readings.current) - p.safeCurrent);
     r.memory['charge'] = (r.memory['charge'] ?? 0) + excess * r.dt;
-    if (r.memory['charge']! <= p.chargeLimit) return;
-    r.memory['damaged'] = 1;
-    r.setParam('emf', p.emf + p.drift);
-    r.emit(
-      'standardCellDamaged',
-      'Струм перевищив допустимий, і ЕРС елемента змінилася.',
-      'danger',
-    );
+    if (r.memory['charge']! > p.chargeLimit) r.fault('spoiled');
   },
 });

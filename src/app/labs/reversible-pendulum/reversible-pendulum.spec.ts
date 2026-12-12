@@ -79,6 +79,21 @@ describe('Reversible pendulum', () => {
     }
   });
 
+  it('the photogate counts every pass even when the screen updates slowly', () => {
+    for (const frame of [1 / 60, 1 / 20]) {
+      const { rt, p } = setup();
+      rt.setControl('P', 'position', 0.06);
+      rt.setControl('P', 'angle', toSI(20, 'deg'));
+      rt.step(frame);
+      rt.setControl('P', 'released', 1);
+      rt.press('T', 'reset');
+      for (let t = 0; t < 20; t += frame) rt.step(frame);
+      const { periods, time } = timer(rt);
+      // The swing dies down a little in 20 s, so the period shortens by under 0.8 %.
+      expect(Math.abs(periods! - time! / smallAnglePeriod(p, 0.06, 1))).toBeLessThan(1);
+    }
+  });
+
   it('a large swing lasts longer than a small one', () => {
     const { rt } = setup();
     const small = timeOscillations(rt, 1, 0.06, 2);

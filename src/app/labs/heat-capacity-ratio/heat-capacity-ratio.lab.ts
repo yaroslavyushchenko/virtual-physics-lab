@@ -47,7 +47,7 @@ export const heatCapacityRatioLab = defineLab({
       },
       hidden: ['gamma', 'heatTime', 'fillTime', 'ventTime', 'leakTime'],
     },
-    M: { type: 'water-manometer', label: 'Водяний манометр' },
+    M: { type: 'water-manometer', label: 'Водяний манометр', portLabels: { inlet: 'до колби' } },
   },
   wires: [],
   tubes: [

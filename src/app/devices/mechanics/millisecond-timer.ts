@@ -15,7 +15,7 @@ const COUNTING = 2;
 export const millisecondTimer = defineDevice({
   type: 'millisecond-timer',
   title: 'Мілісекундомір',
-  ports: { gate: { domain: 'signal', label: 'Фотодатчик', sink: 'signal' } },
+  ports: { gate: { domain: 'signal', label: 'Вхід датчика', sink: 'signal' } },
   params: {
     resolution: { label: 'Ціна відліку', unit: 'ms', default: 1, min: 0 },
     jitter: { label: 'Розкид моменту спрацювання (σ)', unit: 'ms', default: 0.3, min: 0 },

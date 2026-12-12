@@ -3,10 +3,10 @@ import { Component, computed, inject } from '@angular/core';
 import { parseAddress } from '../../engine';
 import '../instruments';
 import { LabDefs } from '../instruments/shared/defs';
+import { LabFaultOverlay } from './fault-overlay';
 import { findView, type Direction, type TerminalAnchor } from '../instruments/view-registry';
 import { LabSession } from './lab-session';
 import { wireColors } from './wire-colors';
-
 
 const UNIT: Record<Direction, readonly [number, number]> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 
@@ -17,7 +17,7 @@ const UNIT: Record<Direction, readonly [number, number]> = { up: [0, -1], down: 
  */
 @Component({
   selector: 'lab-bench',
-  imports: [NgComponentOutlet, LabDefs],
+  imports: [NgComponentOutlet, LabDefs, LabFaultOverlay],
   host: { class: 'block overflow-hidden bg-[#2f4a3f] select-none [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]' },
   template: `
     @if (size(); as s) {
@@ -51,6 +51,7 @@ const UNIT: Record<Direction, readonly [number, number]> = { up: [0, -1], down: 
         @for (item of placed(); track item.id) {
           <g [attr.transform]="'translate(' + item.x + ' ' + item.y + ')'">
             <ng-container *ngComponentOutlet="item.component; inputs: { device: item.device }" />
+            <g labFaultOverlay [device]="item.device" [size]="item.view.size" [time]="time()" />
           </g>
         }
       </svg>
@@ -59,6 +60,8 @@ const UNIT: Record<Direction, readonly [number, number]> = { up: [0, -1], down: 
 })
 export class LabBench {
   protected readonly session = inject(LabSession);
+
+  protected readonly time = computed(() => this.session.snapshot()?.time ?? 0);
 
   protected readonly size = computed(() => {
     const lab = this.session.lab();

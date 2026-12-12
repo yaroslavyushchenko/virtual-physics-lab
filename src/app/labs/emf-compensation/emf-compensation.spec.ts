@@ -158,15 +158,34 @@ describe('EMF by compensation', () => {
     expect(snap.devices['En']!.params['emf']).toBeCloseTo(1.0183, 10);
   });
 
-  it('R_d = 0 far from balance damages the standard cell within a second', () => {
+  it('R_d = 0 far from balance spoils the standard cell within a second', () => {
     const { rt, current } = setup(1);
     current(0.25, 0);
-    const before = rt.currentParam('En', 'emf');
-    const types: string[] = [];
-    for (let i = 0; i < 100; i++) types.push(...rt.step(0.01).events.map((e) => e.type));
-    expect(types.filter((t) => t === 'standardCellDamaged')).toHaveLength(1);
-    expect(rt.currentParam('En', 'emf')).toBeCloseTo(before - 0.0005, 12);
-    expect(rt.params('En.emf')).toBeCloseTo(before, 12);
+    const faults = [];
+    for (let i = 0; i < 100; i++) faults.push(...rt.step(0.01).faults);
+    expect(faults.filter((f) => f.deviceId === 'En' && f.phase === 'broken')).toEqual([
+      expect.objectContaining({ code: 'spoiled' }),
+    ]);
+    expect(rt.snapshot().devices['En']!.breakdown?.code).toBe('spoiled');
+  });
+
+  it('a spoiled cell is replaced by a fresh one of the same passport', () => {
+    const { rt, current } = setup(1);
+    current(0.25, 0);
+    for (let i = 0; i < 100; i++) rt.step(0.01);
+    // Take the cell out of the circuit so the fresh one is not spoiled again.
+    rt.setControl('K2', 'position', 2);
+    const emf = rt.params('En.emf');
+    for (let i = 0; i < 100; i++) rt.step(0.01);
+    expect(rt.snapshot().devices['En']!.breakdown).not.toBeNull();
+    rt.replace('En');
+    const replaced = [];
+    for (let i = 0; i < 10; i++) replaced.push(...rt.step(0.01).faults.filter((f) => f.deviceId === 'En' && f.phase === 'replaced'));
+    expect(replaced).toHaveLength(1);
+    const snap = rt.snapshot().devices['En']!;
+    expect(snap.breakdown).toBeNull();
+    expect(snap.replaced).toBe(1);
+    expect(rt.currentParam('En', 'emf')).toBeCloseTo(emf, 12);
   });
 
   it('searching with R_d = max for several seconds does not damage the cell', () => {
@@ -175,24 +194,39 @@ describe('EMF by compensation', () => {
     const events = [];
     for (const offset of [0.03, 0.015, 0.005, 0.001]) {
       current(lStar + offset, 500);
-      for (let i = 0; i < 100; i++) events.push(...rt.step(0.01).events);
+      for (let i = 0; i < 100; i++) events.push(...rt.step(0.01).faults);
     }
-    expect(events.map((e) => e.type)).not.toContain('standardCellDamaged');
+    expect(events.map((e) => e.code)).not.toContain('spoiled');
   });
 
   it('R_d = max right at balance never damages the cell', () => {
     const { rt, w, p, current } = setup(1);
     current(balancePosition(w, p('En.emf')) + 0.0001, 500);
     const events = [];
-    for (let i = 0; i < 1000; i++) events.push(...rt.step(0.01).events);
+    for (let i = 0; i < 1000; i++) events.push(...rt.step(0.01).events, ...rt.step(0).faults);
     expect(events).toHaveLength(0);
   });
 
-  it('galvanometer overload is reported once per excursion', () => {
+  it('galvanometer over-scale is a warning that lasts while the current does', () => {
     const { rt, current } = setup(1);
     current(0.3, 0);
-    expect(rt.step(0.01).events.map((e) => e.type)).toContain('galvanometerOverload');
-    expect(rt.step(0.01).events.map((e) => e.type)).not.toContain('galvanometerOverload');
+    expect(rt.step(0.01).faults).toContainEqual(expect.objectContaining({ deviceId: 'G', code: 'overload', phase: 'raised' }));
+    const next = rt.step(0.01);
+    expect(next.faults.map((f) => f.code)).not.toContain('overload');
+    expect(next.devices['G']!.warnings).toEqual(['overload']);
+    current(balancePosition({ E: rt.params('E.emf'), r0: rt.params('E.r'), R: rt.params('AB.R'), L: rt.params('AB.L') }, rt.params('En.emf')), 500);
+    expect(rt.step(0.01).devices['G']!.warnings).toEqual([]);
+  });
+
+  it('a large current through the galvanometer burns its coil out and opens the circuit', () => {
+    const { rt, current } = setup(1, { 'G.burnoutCurrent': 1e-3 });
+    current(0.3, 0);
+    for (let i = 0; i < 90; i++) rt.step(0.01);
+    expect(rt.snapshot().devices['G']!.breakdown).toBeNull();
+    for (let i = 0; i < 20; i++) rt.step(0.01);
+    expect(rt.snapshot().devices['G']!.breakdown?.code).toBe('burnout');
+    expect(current(0.3, 0)).toBe(0);
+    expect(rt.compute().devices['En']!.readings['current']).toBeCloseTo(0, 12);
   });
 });
 

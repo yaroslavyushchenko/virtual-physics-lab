@@ -23,8 +23,8 @@ export const gasFlask = defineDevice({
   type: 'gas-flask',
   title: 'Скляна колба з краном',
   ports: {
-    inlet: { domain: 'pneumatic', label: 'Від компресора', sink: 'supply' },
-    outlet: { domain: 'pneumatic', label: 'До манометра', source: 'pressure' },
+    inlet: { domain: 'pneumatic', label: 'Впускний штуцер', sink: 'supply' },
+    outlet: { domain: 'pneumatic', label: 'Відбір тиску', source: 'pressure' },
   },
   params: {
     volume: { label: "Об'єм колби", unit: 'L', default: 3, min: 0 },

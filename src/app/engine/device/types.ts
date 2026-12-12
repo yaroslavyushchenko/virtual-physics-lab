@@ -76,6 +76,8 @@ export interface DeviceCtx<P extends string, C extends string> {
   readonly memory: Readonly<Record<string, number>>;
   /** Whether instrument errors and random effects are enabled. */
   readonly noise: boolean;
+  /** Code of the critical fault that put the device out of service, null while it works. */
+  readonly broken: string | null;
 }
 
 export type NodeRef = number;
@@ -104,6 +106,11 @@ export interface RuleContext<P extends string, R extends string> {
   /** Persists between steps (timers, flags). */
   readonly memory: Record<string, number>;
   emit(type: string, message: string, severity?: EventSeverity): void;
+  /**
+   * Reports a fault declared in `DeviceDefinition.faults`. A warning is active only while the rules keep
+   * raising it, step after step; a critical fault puts the device out of service until it is replaced.
+   */
+  fault(code: string): void;
   setParam(key: P, value: number): void;
   readonly rng: Rng;
   /** Buttons pressed since the previous step (see `DeviceDefinition.actions`). */
@@ -114,6 +121,19 @@ export interface Dynamics<P extends string, C extends string, R extends string, 
   initial(x: DeviceCtx<P, C>): Values<S>;
   derivative(s: Values<S>, x: DeviceCtx<P, C>, r: Values<R>): Values<S>;
   constrain?(s: Values<S>, x: DeviceCtx<P, C>, r: Values<R>): Values<S>;
+}
+
+/**
+ * Misuse the device itself can tell (over-scale, overload, burnout). Texts describe what happens to this
+ * device, never what it is connected to: a device knows nothing about the lab it is used in.
+ */
+export interface FaultSpec {
+  /** `warning`: harmless while it lasts; `critical`: the device is damaged and taken out of service. */
+  readonly severity: 'warning' | 'critical';
+  /** A few words: 'Зашкалювання', 'Рамка перегоріла'. */
+  readonly title: string;
+  /** One or two sentences on what happened and why. */
+  readonly message: string;
 }
 
 /** A push button: it has no position, it only tells `rules` it was pressed. */
@@ -138,6 +158,8 @@ export interface DeviceDefinition<
   readonly params: Readonly<Record<P, ParamSpec>>;
   controls?(p: Values<P>): Readonly<Record<C, ControlSpec>>;
   readonly actions?: Readonly<Record<string, ActionSpec>>;
+  /** Faults the rules may raise with `fault(code)`. */
+  readonly faults?: Readonly<Record<string, FaultSpec>>;
   readonly readings?: Readonly<Record<R, ReadingSpec>>;
   readonly inputs?: readonly string[];
   readonly dynamics?: Dynamics<P, C, R, S>;

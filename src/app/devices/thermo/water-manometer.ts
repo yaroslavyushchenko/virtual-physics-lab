@@ -7,7 +7,7 @@ import { defineDevice } from '../../engine';
 export const waterManometer = defineDevice({
   type: 'water-manometer',
   title: 'Водяний манометр',
-  ports: { inlet: { domain: 'pneumatic', label: 'До колби', sink: 'pressure' } },
+  ports: { inlet: { domain: 'pneumatic', label: 'До об’єкта', sink: 'pressure' } },
   params: {
     density: { label: 'Густина води', unit: 'kg/m3', default: 998, min: 0 },
     g: { label: 'Прискорення вільного падіння', unit: 'm/s2', default: 9.81, min: 0 },

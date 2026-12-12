@@ -71,7 +71,7 @@ export function smallAnglePeriod(p: Values<PendulumParam>, X: number, prism: num
 export const reversiblePendulum = defineDevice({
   type: 'reversible-pendulum',
   title: 'Оборотний маятник',
-  ports: { gate: { domain: 'mount', label: 'Кріплення фотодатчика', source: 'gateClearance' } },
+  ports: { gate: { domain: 'mount', label: 'Кріплення датчика', source: 'gateClearance' } },
   params: {
     L: { label: 'Відстань між призмами O₁O₂', unit: 'mm', default: 400, min: 0 },
     rodLength: { label: 'Довжина стрижня', unit: 'mm', default: 580, min: 0 },

@@ -31,6 +31,7 @@ function measure(rt: LabRuntime, pumpTo: number, open = 0.15, wait = 120): { H: 
 }
 
 describe('Clément–Desormes', () => {
+  // Minutes of simulated waiting at 1 ms substeps.
   it('a quick release gives γ of the variant within 1 %', () => {
     for (const seed of [1, 7, 42]) {
       const rt = setup(false, seed);
@@ -41,7 +42,7 @@ describe('Clément–Desormes', () => {
         expect(Math.abs(gammaFromLevels(H, h) / gamma - 1)).toBeLessThan(0.01);
       }
     }
-  });
+  }, 30_000);
 
   it('pumped air is warm: the pressure falls as it cools', () => {
     const rt = setup();

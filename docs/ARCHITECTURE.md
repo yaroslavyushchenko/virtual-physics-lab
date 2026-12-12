@@ -4,7 +4,7 @@ A lab is **data**, not code: which devices stand on the bench, how their termina
 which parameters are random or hidden, what the student records and how the answer is computed.
 Physics lives in **devices** (each describes only itself) and in **domain solvers** (the electric
 circuit is assembled from the wires and solved as a whole). A missing device is added as a new
-file; the engine and the other devices do not change.
+file; the engine and the other devices do not change. The ground rules are in [PRINCIPLES.md](PRINCIPLES.md).
 
 ```
 src/app/
@@ -38,9 +38,17 @@ defineDevice({
   perturb(x, rng) { … },        // real control values during a measurement (contact play)
   measure(r, x, rng) { … },     // shown readings (noise, readout resolution)
   dynamics: { initial, derivative, constrain },   // needle, pendulum, … (RK4)
-  rules(r, x) { … },            // protection: events, parameter drift
+  faults: { burnout: { severity: 'critical', title: 'Рамка перегоріла', message: '…' } },
+  rules(r, x) { … },            // protection: r.fault('burnout'), r.emit(…), parameter drift
 });
 ```
+
+Faults: `r.fault(code)` raises one of the device's own `faults`. A `warning` is active while the rules keep
+raising it (shown over the bench, the device works on). A `critical` one breaks the device: its rules stop,
+its `electric`/`observe`/… see `x.broken` (the fault code) and decide how a broken device behaves. It stays
+broken until the student presses «Замінити» on it (`LabRuntime.replace(id)`): a fresh one of the same passport
+takes its place, with the controls where they were, so if the cause is still there it breaks again. Snapshots carry `warnings`, `breakdown`, `replaced`, and
+`Snapshot.faults` lists what was raised, broken and replaced during the step.
 
 Stamping API: `resistor` (R ≤ 0 is an ideal connection), `short`, `voltageSource`, `internal` nodes.
 Ideal connections merge nodes, and every connected part of the circuit gets its own reference node,
@@ -54,6 +62,8 @@ so the solver stays exact and open branches carry no current.
   chained along its shortest spanning tree; wires are drawn beneath instruments, each in its own colour,
   leaving a terminal in the direction its view declares (`dir`).
 - **Links**: directed signals `['Pendulum.angle', 'Gate.input']`, delivered with a one-step delay.
+- **Port captions**: a device labels its ports neutrally; a lab may caption them for its scene with
+  `portLabels` on the device entry (`{ inlet: 'до колби' }`), and views read `DeviceSnapshot.portLabels`.
 
 A new physical domain is a new folder in `engine/domains` with its own solver.
 

@@ -243,7 +243,7 @@ describe('Cables', () => {
   });
   registerDevice(source, sink);
 
-  it('pass a reading to an input with a one-step delay', () => {
+  it('pass a reading to an input one substep later, within the same frame', () => {
     const lab = defineLab({
       id: 's',
       title: 's',
@@ -254,8 +254,9 @@ describe('Cables', () => {
       answer: {},
     });
     const rt = new LabRuntime(lab, { seed: 1 });
-    expect(rt.step(0.01).devices['T']!.readings['seen']).toBe(0);
-    expect(rt.step(0.01).devices['T']!.readings['seen']).toBe(6);
+    expect(rt.step(0).devices['T']!.readings['seen']).toBe(0);
+    expect(rt.step(0).devices['T']!.readings['seen']).toBe(6);
+    expect(new LabRuntime(lab, { seed: 1 }).step(0.01).devices['T']!.readings['seen']).toBe(6);
   });
 
   it('reject a port whose input the device does not have', () => {
@@ -349,5 +350,102 @@ describe('Mounts', () => {
       answer: {},
     });
     expect(() => new LabRuntime(lab, { seed: 1 })).toThrow(/a cable needs a signal port/);
+  });
+});
+
+describe('Faults', () => {
+  /** A knob: past `warnAt` it warns, past `breakAt` it breaks; broken, its reading is NaN. */
+  const fragile = defineDevice({
+    type: 'test-fragile',
+    title: 'Fragile',
+    ports: { p: { domain: 'electric', label: 'Own caption' } },
+    params: { warnAt: { label: 'w', unit: '', default: 1 }, breakAt: { label: 'b', unit: '', default: 2 } },
+    controls: () => ({ load: { kind: 'continuous', label: 'load', unit: '', min: 0, max: 5, default: 0 } }),
+    faults: {
+      strain: { severity: 'warning', title: 'Strain', message: 'strained' },
+      snap: { severity: 'critical', title: 'Snap', message: 'snapped' },
+    },
+    readings: { level: { label: 'level', unit: '' } },
+    observe: (_ctx, { c, broken }) => ({ level: broken ? NaN : c.load }),
+    rules(r, { p, c }) {
+      r.memory['ticks'] = (r.memory['ticks'] ?? 0) + 1;
+      if (c.load > p.warnAt) r.fault('strain');
+      if (c.load > p.breakAt) r.fault('snap');
+    },
+  });
+  registerDevice(fragile);
+
+  const lab = defineLab({
+    id: 'f',
+    title: 'f',
+    devices: { F: { type: 'test-fragile', params: { breakAt: 3 } } },
+    wires: [],
+    journal: {},
+    answer: {},
+  });
+
+  it('a warning lasts while it is raised and is reported once when it starts', () => {
+    const rt = new LabRuntime(lab, { seed: 1 });
+    rt.setControl('F', 'load', 2);
+    const first = rt.step(0.002);
+    expect(first.faults).toEqual([expect.objectContaining({ deviceId: 'F', code: 'strain', phase: 'raised' })]);
+    expect(first.devices['F']!.warnings).toEqual(['strain']);
+    expect(rt.step(0.01).faults).toEqual([]);
+    rt.setControl('F', 'load', 0.5);
+    expect(rt.step(0.002).devices['F']!.warnings).toEqual([]);
+  });
+
+  it('a critical fault breaks the device until the student replaces it', () => {
+    const rt = new LabRuntime(lab, { seed: 1 });
+    rt.setControl('F', 'load', 4);
+    const broke = rt.step(0.001);
+    expect(broke.faults.map((f) => f.phase)).toEqual(['broken']);
+    const b = broke.devices['F']!;
+    expect(b.breakdown).toEqual({ code: 'snap', since: expect.closeTo(0.001, 9) });
+    expect(b.warnings).toEqual([]);
+    // Readings follow the breakdown from the next substep on.
+    expect(rt.step(0).devices['F']!.readings['level']).toBeNaN();
+
+    // Replaced with the load still on, the new one breaks at once.
+    rt.replace('F');
+    expect(rt.step(0.001).faults.map((f) => f.phase)).toEqual(['replaced', 'broken']);
+
+    rt.setControl('F', 'load', 0);
+    for (let i = 0; i < 100; i++) expect(rt.step(0.1).faults).toEqual([]);
+    expect(rt.snapshot().devices['F']!.breakdown).not.toBeNull();
+
+    rt.replace('F');
+    const back = rt.step(0.1);
+    expect(back.faults).toEqual([expect.objectContaining({ deviceId: 'F', phase: 'replaced' })]);
+    const d = back.devices['F']!;
+    expect(d.breakdown).toBeNull();
+    expect(d.replaced).toBe(2);
+    expect(d.replacedAt).toBeCloseTo(10.002, 6);
+    expect(d.readings['level']).toBe(0);
+    expect(d.controls['load']).toBe(0);
+    expect(rt.currentParam('F', 'breakAt')).toBe(3);
+  });
+
+  it('port captions: the lab over the device, unknown ports rejected', () => {
+    const own = new LabRuntime(lab, { seed: 1 }).snapshot().devices['F']!;
+    expect(own.portLabels).toEqual({ p: 'Own caption' });
+    const captioned = defineLab({ ...lab, devices: { F: { type: 'test-fragile', portLabels: { p: 'to the flask' } } } });
+    expect(new LabRuntime(captioned, { seed: 1 }).snapshot().devices['F']!.portLabels).toEqual({ p: 'to the flask' });
+    const wrong = defineLab({ ...lab, devices: { F: { type: 'test-fragile', portLabels: { q: 'x' } } } });
+    expect(() => new LabRuntime(wrong, { seed: 1 })).toThrow(/no port "q"/);
+  });
+
+  it('replacing a working device does nothing', () => {
+    const rt = new LabRuntime(lab, { seed: 1 });
+    rt.replace('F');
+    expect(rt.step(0.01).faults).toEqual([]);
+    expect(rt.snapshot().devices['F']!.replaced).toBe(0);
+  });
+
+  it('raising an undeclared fault is an error', () => {
+    const sloppy = defineDevice({ type: 'test-sloppy', title: 'S', ports: {}, params: {}, rules: (r) => r.fault('nope') });
+    registerDevice(sloppy);
+    const rt = new LabRuntime(defineLab({ ...lab, devices: { S: { type: 'test-sloppy' } } }), { seed: 1 });
+    expect(() => rt.step(0.001)).toThrow(/no fault "nope"/);
   });
 });

@@ -58,11 +58,11 @@ interface Loupe {
     <svg:path [attr.d]="water()" fill="none" stroke="#2563eb" stroke-opacity="0.75" stroke-width="7" />
     <svg:path [attr.d]="tube" fill="none" stroke="#fff" stroke-opacity="0.35" stroke-width="2" transform="translate(-3 0)" />
 
-    <!-- A rubber sleeve on the left leg takes the tube from the flask; the right leg is open to the room. -->
+    <!-- A rubber sleeve on the left leg takes the tube; the right leg is open to the room. -->
     <svg:rect [attr.x]="LX - 6" [attr.y]="INLET_Y" width="12" [attr.height]="68 - INLET_Y" rx="2" fill="#7c2d12" stroke="#431407" stroke-width="0.8" />
     <svg:rect [attr.x]="LX - 8" y="56" width="16" height="12" rx="2" fill="#7c2d12" stroke="#431407" stroke-width="0.8" />
     <svg:path [attr.d]="'M ' + (RX - 6) + ' 28 L ' + (RX - 9) + ' 22 H ' + (RX + 9) + ' L ' + (RX + 6) + ' 28'" fill="#e2e8f0" fill-opacity="0.8" stroke="#94a3b8" stroke-width="0.8" />
-    <svg:text x="30" y="30" font-size="11" fill="#1c1917" font-family="ui-sans-serif, system-ui">до колби</svg:text>
+    <svg:text x="30" y="30" font-size="11" fill="#1c1917" font-family="ui-sans-serif, system-ui">{{ inlet() }}</svg:text>
     <svg:text [attr.x]="RX + 14" y="27" font-size="11" fill="#1c1917" font-family="ui-sans-serif, system-ui">відкрите</svg:text>
 
     <!-- Magnifier over the menisci. -->
@@ -117,6 +117,9 @@ export class WaterManometerView {
   });
 
   /** Difference of levels, mm; the left leg goes down by half of it, the right one up. */
+  /** What the left leg is connected to, as the lab captions the port. */
+  protected readonly inlet = computed(() => (this.device().portLabels['inlet'] ?? '').toLowerCase());
+
   private readonly difference = computed(() => (this.device().readings['difference'] ?? 0) * 1000);
 
   protected readonly water = computed(() => {
@@ -130,7 +133,7 @@ export class WaterManometerView {
   protected readonly loupes = computed((): Loupe[] => {
     const d = this.difference();
     return [
-      { title: 'Коліно до колби', y: PANEL_Y + 40, clip: `lab-mano-l-${this.id}`, ticks: this.ticksAround(d / 2, PANEL_Y + 40) },
+      { title: 'Коліно ' + this.inlet(), y: PANEL_Y + 40, clip: `lab-mano-l-${this.id}`, ticks: this.ticksAround(d / 2, PANEL_Y + 40) },
       { title: 'Відкрите коліно', y: PANEL_Y + 210, clip: `lab-mano-r-${this.id}`, ticks: this.ticksAround(-d / 2, PANEL_Y + 210) },
     ];
   });

@@ -6,8 +6,8 @@ const W = 46;
 const H = 70;
 
 /**
- * Photogate fork, its beam at the origin of the view: the receiver's dot is lit while light gets through
- * and goes dark while a body blocks the beam. The cable leaves from the bottom.
+ * Photogate fork, its beam at the origin of the view: the indicator dot is lit while light gets through
+ * and blinks dark when a body crosses the beam. The cable leaves from the bottom.
  */
 @Component({
   selector: 'svg[labPhotogate]',
@@ -24,7 +24,7 @@ export class PhotogateView {
 
   protected readonly W = W;
   protected readonly H = H;
-  protected readonly lit = computed(() => (this.device().readings['signal'] ?? 1) > 0);
+  protected readonly lit = computed(() => (this.device().readings['indicator'] ?? 1) > 0);
 }
 
 export const photogateView: InstrumentView = {
